@@ -1,0 +1,174 @@
+"""Stateless Streamable-HTTP MCP server (JSON-RPC 2.0 over POST /mcp).
+
+Implements the subset of the Model Context Protocol a remote tool server needs:
+``initialize``, ``notifications/initialized``, ``ping``, ``tools/list`` and
+``tools/call``. Each POST is self-contained (no session id), and responses are
+plain ``application/json``, which the Streamable HTTP transport permits.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from fastapi import Request
+from fastapi.responses import JSONResponse, Response
+
+from . import spread_engine
+from .config import ASSETS
+from .http_utils import UpstreamError
+
+log = logging.getLogger("rwa_terminal.mcp")
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+SERVER_INFO = {"name": "rdx-solana-rwa-terminal", "title": "xStocks & RWA Spread Terminal", "version": "1.0.0"}
+
+_TICKERS = ", ".join(a.ticker for a in ASSETS)
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "get_tokenized_stock_spreads",
+        "title": "Tokenized stock & RWA NAV spreads",
+        "description": (
+            "Live NAV spread matrix for Solana tokenized equities and RWAs "
+            f"({_TICKERS}). For each asset returns the Solana DEX price (GeckoTerminal), "
+            "the CoinGecko reference price, nav_spread_pct (+ premium / - discount), pool liquidity, "
+            "24h volume, trade_signal (DISCOUNT_BUY / FAIR_VALUE / PREMIUM_OVERPRICED) and source URLs, "
+            "plus the current US market session status."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "simulate_rwa_swap",
+        "title": "Simulate USDC -> tokenized asset swap",
+        "description": (
+            "Fetch a live Jupiter route quote for swapping USDC into a Solana tokenized stock/RWA and "
+            "report tokens out, price impact, effective fill price, net spread vs the CoinGecko reference "
+            "after slippage and Solana priority fees. Read-only: no transaction is signed or sent."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "output_mint": {
+                    "type": "string",
+                    "description": f"Solana mint address or ticker of the asset to buy. Supported tickers: {_TICKERS}.",
+                },
+                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000000, "description": "USDC to spend, e.g. 500 or 2500."},
+                "slippage_bps": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Max slippage in basis points."},
+            },
+            "required": ["output_mint", "usdc_amount"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
+]
+
+
+def _ok(req_id: Any, result: Any) -> dict:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _err(req_id: Any, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _tool_result(payload: Any, is_error: bool = False) -> dict:
+    text = json.dumps(payload, indent=2, default=str)
+    out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if isinstance(payload, dict) and not is_error:
+        out["structuredContent"] = payload
+    return out
+
+
+async def _call_tool(name: str, args: dict) -> dict:
+    if name == "get_tokenized_stock_spreads":
+        matrix = await spread_engine.build_spread_matrix()
+        return _tool_result(matrix)
+    if name == "simulate_rwa_swap":
+        mint = args.get("output_mint")
+        amount = args.get("usdc_amount")
+        slippage = args.get("slippage_bps", 50)
+        if not isinstance(mint, str) or not mint.strip():
+            return _tool_result({"error": "output_mint is required"}, True)
+        try:
+            amount_f = float(amount)
+            slippage_i = int(slippage)
+        except (TypeError, ValueError):
+            return _tool_result({"error": "usdc_amount must be a number and slippage_bps an integer"}, True)
+        try:
+            sim = await spread_engine.simulate_swap(mint, amount_f, slippage_i)
+        except ValueError as exc:
+            return _tool_result({"error": str(exc)}, True)
+        sim.pop("transaction", None)
+        return _tool_result(sim, not sim.get("quote_ok", False))
+    raise KeyError(name)
+
+
+async def handle_message(msg: Any) -> dict | None:
+    """Handle one JSON-RPC message; returns None for notifications."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        return _err(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
+    method = msg["method"]
+    req_id = msg.get("id")
+    is_notification = "id" not in msg
+    params = msg.get("params") or {}
+
+    if is_notification:
+        return None
+    if method == "initialize":
+        requested = params.get("protocolVersion")
+        version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
+        return _ok(
+            req_id,
+            {
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": SERVER_INFO,
+                "instructions": (
+                    "Use get_tokenized_stock_spreads for the live premium/discount matrix of Solana tokenized "
+                    "stocks & RWAs, then simulate_rwa_swap to price a USDC entry via Jupiter."
+                ),
+            },
+        )
+    if method == "ping":
+        return _ok(req_id, {})
+    if method == "tools/list":
+        return _ok(req_id, {"tools": TOOLS})
+    if method == "tools/call":
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            return _err(req_id, -32602, "arguments must be an object")
+        try:
+            return _ok(req_id, await _call_tool(name, args))
+        except KeyError:
+            return _err(req_id, -32602, f"Unknown tool: {name}")
+        except UpstreamError as exc:
+            return _ok(req_id, _tool_result({"error": exc.message, "source": exc.source}, True))
+        except Exception as exc:  # pragma: no cover - defensive
+            log.exception("tool %s failed", name)
+            return _ok(req_id, _tool_result({"error": f"internal error: {exc.__class__.__name__}"}, True))
+    if method in ("resources/list", "prompts/list"):
+        key = "resources" if method.startswith("resources") else "prompts"
+        return _ok(req_id, {key: []})
+    return _err(req_id, -32601, f"Method not found: {method}")
+
+
+async def mcp_post(request: Request) -> Response:
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return JSONResponse(_err(None, -32700, "Parse error"), status_code=400)
+
+    if isinstance(body, list):
+        if not body:
+            return JSONResponse(_err(None, -32600, "Invalid Request"), status_code=400)
+        replies = [r for r in [await handle_message(m) for m in body] if r is not None]
+        return JSONResponse(replies) if replies else Response(status_code=202)
+
+    reply = await handle_message(body)
+    if reply is None:
+        return Response(status_code=202)
+    return JSONResponse(reply)

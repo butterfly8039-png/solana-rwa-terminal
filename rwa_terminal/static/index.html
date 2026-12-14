@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xStocks &amp; RWA Spread Terminal · Solana</title>
+<meta name="description" content="Solana tokenized stocks & RWA NAV spread terminal: on-chain DEX vs CoinGecko reference prices, Jupiter execution simulator and a remote MCP endpoint.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0e13'/%3E%3Cpath d='M7 22 L13 14 L18 18 L25 9' stroke='%23f5a524' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#07090c; --panel:#0d1117; --panel2:#11161e; --line:#1c2330; --line2:#263041;
+  --text:#d8dee9; --dim:#7d8799; --mute:#4c5566;
+  --amber:#f5a524; --amber-d:#3a2a0b; --green:#2fd67b; --green-d:#0c2a1b; --red:#ff5468; --red-d:#2d0f15;
+  --blue:#5aa9ff; --blue-d:#0e2034; --violet:#a98bff;
+  --mono:"JetBrains Mono","IBM Plex Mono","SFMono-Regular",Menlo,Consolas,monospace;
+  --sans:"Inter","IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--blue);text-decoration:none} a:hover{text-decoration:underline}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+/* top bar */
+.topbar{display:flex;align-items:center;gap:18px;padding:10px 18px;border-bottom:1px solid var(--line);background:linear-gradient(#0b0e13,#090b0f);position:sticky;top:0;z-index:10}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.04em}
+.brand .logo{width:26px;height:26px;border-radius:5px;background:var(--amber);color:#000;display:grid;place-items:center;font:800 13px var(--mono)}
+.brand small{display:block;font:500 10px var(--mono);color:var(--dim);letter-spacing:.12em}
+.tick{display:flex;flex-direction:column;padding-left:14px;border-left:1px solid var(--line)}
+.tick label{font:600 9.5px var(--mono);letter-spacing:.14em;color:var(--mute);text-transform:uppercase}
+.tick span{font:600 13px var(--mono)}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:3px;font:700 11px var(--mono);letter-spacing:.04em;border:1px solid}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.pill.open{color:var(--green);border-color:#1d5c3b;background:var(--green-d)}
+.pill.closed{color:var(--amber);border-color:#6b4a10;background:var(--amber-d)}
+.pill.open .dot{animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.35}}
+/* fee banner */
+.banner{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--line);background:var(--panel)}
+.banner .cell{padding:9px 18px;border-right:1px solid var(--line);min-width:150px}
+.banner .cell.grow{flex:1 1 320px;border-right:0}
+.banner .cell label{display:block;font:600 9.5px var(--mono);letter-spacing:.14em;color:var(--mute);text-transform:uppercase}
+.banner .cell b{font:600 15px var(--mono)}
+.banner .cell em{font-style:normal;color:var(--dim);font:11px var(--mono);margin-left:6px}
+.lvl-LOW{color:var(--green)} .lvl-ELEVATED{color:var(--amber)} .lvl-HIGH{color:var(--red)}
+/* layout */
+main{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) 350px;gap:14px;padding:14px 18px 30px}
+@media (max-width:1180px){main{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.phead{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.phead h2{margin:0;font:700 11.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--amber)}
+.phead .sub{color:var(--dim);font:11px var(--mono)}
+.phead .right{margin-left:auto;display:flex;gap:6px;align-items:center}
+.btn{background:#161d28;border:1px solid var(--line2);padding:5px 10px;border-radius:3px;cursor:pointer;font:600 11px var(--mono);letter-spacing:.04em}
+.btn:hover{border-color:var(--amber);color:var(--amber)}
+.btn.primary{background:var(--amber);color:#111;border-color:var(--amber)}
+.btn.primary:hover{filter:brightness(1.1);color:#000}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
+.seg button{background:none;border:0;padding:4px 9px;cursor:pointer;font:600 10.5px var(--mono);color:var(--dim)}
+.seg button.on{background:#1b2331;color:var(--text)}
+/* kpis */
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
+.kpi{padding:10px 12px;border-right:1px solid var(--line)} .kpi:last-child{border-right:0}
+.kpi label{display:block;font:600 9.5px var(--mono);letter-spacing:.14em;color:var(--mute);text-transform:uppercase}
+.kpi b{font:600 18px var(--mono)}
+/* table */
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:900px}
+th{position:sticky;top:0;background:#0f141b;text-align:right;padding:7px 8px;font:600 10px var(--mono);letter-spacing:.1em;color:var(--dim);text-transform:uppercase;border-bottom:1px solid var(--line2);cursor:pointer;white-space:nowrap;user-select:none}
+th.l,td.l{text-align:left}
+th:hover{color:var(--text)} th.sorted{color:var(--amber)}
+td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{background:#16202e;box-shadow:inset 3px 0 0 var(--amber)}
+.tkr{font:700 13px var(--mono);color:#fff}
+.cls{font:600 9.5px var(--mono);color:var(--mute);letter-spacing:.08em;margin-left:6px}
+.und{color:var(--dim);font-size:12px}
+.pos{color:var(--red)} .neg{color:var(--green)} .flat{color:var(--text)}
+.chg-up{color:var(--green)} .chg-dn{color:var(--red)}
+.badge{display:inline-block;padding:3px 7px;border-radius:2px;font:700 10px var(--mono);letter-spacing:.06em;border:1px solid}
+.b-DISCOUNT_BUY{color:var(--green);background:var(--green-d);border-color:#1d5c3b}
+.b-FAIR_VALUE{color:var(--blue);background:var(--blue-d);border-color:#1d4268}
+.b-PREMIUM_OVERPRICED{color:var(--red);background:var(--red-d);border-color:#6a2230}
+.b-NO_DATA{color:var(--mute);background:#12161d;border-color:var(--line2)}
+.thin{font:700 9.5px var(--mono);color:var(--amber);border:1px dashed #6b4a10;padding:2px 4px;border-radius:2px;margin-left:4px}
+.src a{font:600 11px var(--mono);margin-right:8px}
+.bar{display:inline-block;height:4px;background:var(--line2);width:36px;vertical-align:middle;margin-left:8px;position:relative;border-radius:2px}
+.bar i{position:absolute;top:0;height:4px;border-radius:2px}
+.foot{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;color:var(--mute);font:11px var(--mono);border-top:1px solid var(--line)}
+.err{color:var(--amber)}
+/* simulator */
+.sim{padding:12px}
+.field{margin-bottom:11px}
+.field label{display:block;font:600 9.5px var(--mono);letter-spacing:.14em;color:var(--mute);text-transform:uppercase;margin-bottom:5px}
+.field select,.field input{width:100%;background:#0a0e14;border:1px solid var(--line2);border-radius:3px;padding:8px 10px;font:600 14px var(--mono);outline:none}
+.field select:focus,.field input:focus{border-color:var(--amber)}
+.chips{display:flex;gap:5px;margin-top:6px;flex-wrap:wrap}
+.chips button{background:#121822;border:1px solid var(--line2);border-radius:2px;padding:3px 8px;cursor:pointer;font:600 11px var(--mono);color:var(--dim)}
+.chips button:hover,.chips button.on{color:var(--amber);border-color:#6b4a10}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wallet{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px dashed var(--line2);border-radius:3px;margin-bottom:11px;font:11px var(--mono);color:var(--dim)}
+.wallet b{color:var(--text)}
+.out{border-top:1px solid var(--line);margin-top:4px}
+.kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dotted var(--line);font:12px var(--mono)}
+.kv span:first-child{color:var(--dim)}
+.verdict{margin:10px 0 2px;padding:10px;border-radius:3px;border:1px solid var(--line2);background:#0a0e14;font:12px var(--mono)}
+.verdict .big{font:700 22px var(--mono)}
+.muted{color:var(--mute)}
+.mcp{padding:12px;font:12px var(--mono)}
+.mcp code,.mcp pre{background:#0a0e14;border:1px solid var(--line);border-radius:3px}
+.mcp pre{padding:10px;overflow:auto;max-height:420px;margin:8px 0 0;color:#b9c3d3;white-space:pre-wrap;word-break:break-all}
+.mcp code{padding:1px 5px;color:var(--amber)}
+.toolrow{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px dotted var(--line)}
+.skeleton{color:var(--mute)}
+.full{grid-column:1/-1}
+.disclaimer{padding:0 18px 24px;color:var(--mute);font:11px var(--mono)}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><div class="logo">Rx</div><div>xSTOCKS &amp; RWA TERMINAL<small>SOLANA · NAV SPREAD MONITOR</small></div></div>
+  <div class="tick"><label>New York (ET)</label><span class="num" id="clock-et">--:--:--</span></div>
+  <div class="tick"><label>UTC</label><span class="num" id="clock-utc">--:--:--</span></div>
+  <div class="tick"><label id="next-label">Next session</label><span class="num" id="countdown">--</span></div>
+  <div class="spacer"></div>
+  <span class="pill closed" id="session-pill"><span class="dot"></span><span id="session-text">LOADING SESSION…</span></span>
+</header>
+
+<section class="banner" aria-label="Solana network">
+  <div class="cell"><label>Priority fee · p75</label><b class="num" id="fee-p75">—</b><em>µLAM/CU</em></div>
+  <div class="cell"><label>Median / p90</label><b class="num" id="fee-mid">—</b></div>
+  <div class="cell"><label>Est. swap fee (300k CU)</label><b class="num" id="fee-sol">—</b><em id="fee-usd"></em></div>
+  <div class="cell"><label>Congestion</label><b class="num" id="fee-lvl">—</b></div>
+  <div class="cell"><label>Slot · fee-paying slots</label><b class="num" id="fee-slot">—</b></div>
+  <div class="cell grow"><label>Session note</label><span id="session-note" class="muted" style="font:11px var(--mono)">—</span></div>
+</section>
+
+<main>
+  <section class="panel">
+    <div class="phead">
+      <h2>Tokenized Stocks &amp; RWA Spread Matrix</h2>
+      <span class="sub" id="matrix-sub">DEX (GeckoTerminal) vs CoinGecko reference</span>
+      <div class="right">
+        <div class="seg" id="class-filter">
+          <button class="on" data-c="ALL">ALL</button><button data-c="Equity">EQ</button><button data-c="ETF">ETF</button><button data-c="Commodity">CMDTY</button><button data-c="Treasury">TSY</button>
+        </div>
+        <button class="btn" id="refresh">↻ REFRESH</button>
+      </div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><label>Priced assets</label><b class="num" id="k-priced">—</b></div>
+      <div class="kpi"><label>Discount buys</label><b class="num neg" id="k-disc">—</b></div>
+      <div class="kpi"><label>Premiums</label><b class="num pos" id="k-prem">—</b></div>
+      <div class="kpi"><label>Avg |spread|</label><b class="num" id="k-avg">—</b></div>
+      <div class="kpi"><label>Pool liquidity</label><b class="num" id="k-liq">—</b></div>
+    </div>
+    <div class="tablewrap">
+      <table id="matrix">
+        <thead><tr>
+          <th class="l" data-k="ticker">Ticker</th>
+          <th class="l" data-k="underlying">Underlying</th>
+          <th data-k="dex_price_usd">Solana DEX</th>
+          <th data-k="reference_price_usd">CoinGecko Ref</th>
+          <th data-k="reference_change_24h_pct">24h</th>
+          <th data-k="nav_spread_pct">NAV Spread</th>
+          <th data-k="liquidity_usd">Pool Liquidity</th>
+          <th data-k="volume_24h_usd">24h Vol</th>
+          <th class="l" data-k="trade_signal">Signal</th>
+          <th class="l" data-k="sources">Sources</th>
+        </tr></thead>
+        <tbody id="matrix-body"><tr><td class="l skeleton" colspan="10">Loading live CoinGecko &amp; GeckoTerminal data…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="foot"><span id="matrix-foot">—</span><span>Data: <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> · <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> · <a href="https://jup.ag" target="_blank" rel="noopener">Jupiter</a></span></div>
+  </section>
+
+  <aside class="panel" id="simulator">
+    <div class="phead"><h2>Jupiter Swap Simulator</h2><span class="sub">USDC → xAsset</span></div>
+    <div class="sim">
+      <div class="wallet" id="wallet-box"><span id="wallet-text">Wallet not connected (optional)</span><span class="spacer"></span><button class="btn" id="connect-phantom">PHANTOM</button><button class="btn" id="connect-solflare">SOLFLARE</button></div>
+      <div class="field"><label for="sim-asset">Asset</label><select id="sim-asset"></select></div>
+      <div class="field"><label for="sim-amount">Trade size (USDC)</label><input id="sim-amount" class="num" inputmode="decimal" value="500">
+        <div class="chips" id="size-chips"><button>100</button><button class="on">500</button><button>2,500</button><button>10,000</button><button>50,000</button></div></div>
+      <div class="field"><label for="sim-slip">Max slippage</label>
+        <select id="sim-slip"><option value="10">0.10%</option><option value="30">0.30%</option><option value="50" selected>0.50%</option><option value="100">1.00%</option><option value="300">3.00%</option></select></div>
+      <button class="btn primary" id="sim-run" style="width:100%;padding:9px">GET LIVE JUPITER QUOTE</button>
+      <div class="out" id="sim-out"><p class="muted" style="font:11px var(--mono)">Select an asset (or click a matrix row) and fetch a route. Quotes are read-only unless you connect a wallet and confirm in it.</p></div>
+    </div>
+  </aside>
+
+  <section class="panel full" id="mcp-panel">
+    <div class="phead"><h2>Remote MCP Endpoint</h2><span class="sub">Streamable HTTP · stateless · JSON-RPC 2.0</span><div class="right"><button class="btn" id="mcp-list">tools/list</button><button class="btn" id="mcp-call">CALL get_tokenized_stock_spreads</button></div></div>
+    <div class="mcp">
+      <div class="toolrow"><span><code>POST <span id="mcp-url">/mcp</span></code></span><span class="muted">Add to any MCP client as a remote HTTP server</span></div>
+      <div class="toolrow"><span><code>get_tokenized_stock_spreads()</code></span><span class="muted">Full NAV spread matrix + market session</span></div>
+      <div class="toolrow"><span><code>simulate_rwa_swap(output_mint, usdc_amount)</code></span><span class="muted">Jupiter route, impact, net spread after costs</span></div>
+      <pre id="mcp-out">curl -s -X POST <span id="mcp-url2">/mcp</span> -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"simulate_rwa_swap","arguments":{"output_mint":"NVDAx","usdc_amount":2500}}}'</pre>
+    </div>
+  </section>
+</main>
+<p class="disclaimer">Signals are deterministic spread classifications (±<span id="thr">0.5</span>% band), not investment advice. Tokenized stocks are issuer-backed instruments subject to issuer terms and geographic restrictions; verify every price at the linked CoinGecko / GeckoTerminal source before trading.</p>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = (u) => (typeof u === "string" && /^https:\/\//.test(u)) ? esc(u) : null;
+const usd = (v, d) => v == null ? "—" : "$" + Number(v).toLocaleString("en-US", {minimumFractionDigits: d ?? (v >= 1000 ? 2 : v >= 1 ? 2 : 4), maximumFractionDigits: d ?? (v >= 1 ? 2 : 6)});
+const compact = (v) => v == null ? "—" : "$" + Intl.NumberFormat("en-US", {notation: "compact", maximumFractionDigits: 2}).format(v);
+const pct = (v, plus = true) => v == null ? "—" : (plus && v > 0 ? "+" : "") + Number(v).toFixed(2) + "%";
+const spreadCls = (v) => v == null ? "flat" : v <= -0.5 ? "neg" : v >= 0.5 ? "pos" : "flat";
+
+const state = {rows: [], sortKey: "nav_spread_pct", sortDir: 1, cls: "ALL", selected: null, session: null, wallet: null, walletProvider: null, lastSim: null, threshold: 0.5};
+
+/* ---------------- clocks & session ---------------- */
+const fmtET = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "short"});
+const fmtUTC = new Intl.DateTimeFormat("en-GB", {timeZone: "UTC", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit"});
+function tickClock() {
+  const now = new Date();
+  $("clock-et").textContent = fmtET.format(now);
+  $("clock-utc").textContent = fmtUTC.format(now);
+  if (state.session) {
+    const secs = Math.max(0, Math.round((new Date(state.session.next_change_et) - now) / 1000));
+    const d = Math.floor(secs / 86400), h = Math.floor(secs % 86400 / 3600), m = Math.floor(secs % 3600 / 60), s = secs % 60;
+    $("countdown").textContent = (d ? d + "d " : "") + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    if (secs === 0) loadSession();
+  }
+}
+function renderSession(s) {
+  state.session = s;
+  const pill = $("session-pill");
+  pill.className = "pill " + (s.is_open ? "open" : "closed");
+  $("session-text").textContent = s.status + " · " + s.reason.toUpperCase();
+  $("next-label").textContent = s.next_change_label;
+  $("session-note").textContent = s.risk_note;
+  tickClock();
+}
+async function loadSession() {
+  try { renderSession(await (await fetch("/api/market-session")).json()); } catch (e) { console.warn(e); }
+}
+
+/* ---------------- priority fees ---------------- */
+async function loadFees() {
+  try {
+    const f = await (await fetch("/api/priority-fees")).json();
+    if (!f.available) { $("fee-p75").textContent = "n/a"; $("fee-lvl").textContent = "RPC OFFLINE"; $("fee-lvl").className = "num muted"; return; }
+    const m = f.micro_lamports_per_cu, e = f.estimate;
+    $("fee-p75").textContent = Number(m.p75).toLocaleString();
+    $("fee-mid").textContent = Number(m.median).toLocaleString() + " / " + Number(m.p90).toLocaleString();
+    $("fee-sol").textContent = e.total_fee_sol.toFixed(6) + " SOL";
+    $("fee-usd").textContent = e.total_fee_usd != null ? "≈ " + usd(e.total_fee_usd, 4) : "";
+    $("fee-lvl").textContent = e.congestion; $("fee-lvl").className = "num lvl-" + e.congestion;
+    $("fee-slot").textContent = (f.latest_slot ? Number(f.latest_slot).toLocaleString() : "—") + (f.nonzero_share != null ? " · " + Math.round(f.nonzero_share * 100) + "%" : "");
+  } catch (e) { console.warn(e); }
+}
+
+/* ---------------- matrix ---------------- */
+function liqBar(v, max) {
+  if (!v || !max) return "";
+  const w = Math.max(3, Math.round(36 * Math.log10(1 + v) / Math.log10(1 + max)));
+  return `<span class="bar"><i style="left:0;width:${w}px;background:var(--blue)"></i></span>`;
+}
+function renderMatrix() {
+  const body = $("matrix-body");
+  let rows = state.rows.filter((r) => state.cls === "ALL" || r.asset_class === state.cls);
+  const k = state.sortKey, dir = state.sortDir;
+  rows = rows.slice().sort((a, b) => {
+    let x = a[k], y = b[k];
+    if (k === "nav_spread_pct") { x = x == null ? null : x; y = y == null ? null : y; }
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir;
+  });
+  document.querySelectorAll("#matrix th").forEach((th) => th.classList.toggle("sorted", th.dataset.k === k));
+  if (!rows.length) { body.innerHTML = `<tr><td class="l skeleton" colspan="10">No assets in this filter.</td></tr>`; return; }
+  const maxLiq = Math.max(...state.rows.map((r) => r.liquidity_usd || 0));
+  body.innerHTML = rows.map((r) => {
+    const s = r.sources || {};
+    const cg = safeUrl(s.coingecko), gt = safeUrl(s.geckoterminal_pool) || safeUrl(s.geckoterminal_token);
+    const chg = r.reference_change_24h_pct;
+    return `<tr data-mint="${esc(r.mint)}" class="${state.selected === r.mint ? "sel" : ""}">
+      <td class="l"><span class="tkr">${esc(r.ticker)}</span><span class="cls">${esc(r.asset_class.toUpperCase())}</span></td>
+      <td class="l und" title="${esc(r.issuer)} · ${esc(r.mint)}">${esc(r.underlying)}</td>
+      <td class="num">${usd(r.dex_price_usd)}</td>
+      <td class="num">${usd(r.reference_price_usd)}</td>
+      <td class="num ${chg == null ? "" : chg >= 0 ? "chg-up" : "chg-dn"}">${pct(chg)}</td>
+      <td class="num ${spreadCls(r.nav_spread_pct)}" style="font-weight:700">${pct(r.nav_spread_pct)}</td>
+      <td class="num">${compact(r.liquidity_usd)}${liqBar(r.liquidity_usd, maxLiq)}</td>
+      <td class="num">${compact(r.volume_24h_usd)}</td>
+      <td class="l"><span class="badge b-${esc(r.trade_signal)}">${esc(r.trade_signal)}</span>${r.thin_liquidity && r.trade_signal !== "NO_DATA" ? ` <span class="thin" title="Pool depth under $50k: spread may not be tradeable at size">THIN</span>` : ""}</td>
+      <td class="l src">${cg ? `<a href="${cg}" target="_blank" rel="noopener">CoinGecko ↗</a>` : `<span class="muted" style="margin-right:8px">CoinGecko —</span>`}${gt ? `<a href="${gt}" target="_blank" rel="noopener" title="GeckoTerminal pool">Pool ↗</a>` : ""}</td>
+    </tr>`;
+  }).join("");
+}
+async function loadMatrix() {
+  $("refresh").disabled = true;
+  try {
+    const res = await fetch("/api/spreads");
+    const m = await res.json();
+    if (!res.ok) throw new Error(m.error || res.status);
+    state.rows = m.rows; state.threshold = m.signal_threshold_pct; $("thr").textContent = m.signal_threshold_pct;
+    renderSession(m.market_session);
+    const s = m.summary;
+    $("k-priced").textContent = `${s.priced}/${s.assets}`;
+    $("k-disc").textContent = s.discounts; $("k-prem").textContent = s.premiums;
+    $("k-avg").textContent = s.avg_abs_spread_pct == null ? "—" : s.avg_abs_spread_pct.toFixed(2) + "%";
+    $("k-liq").textContent = compact(s.total_liquidity_usd);
+    const t = new Date(m.generated_at);
+    const errs = m.errors && m.errors.length ? ` · <span class="err" title="${esc(m.errors.join("\n"))}">${m.errors.length} source warning(s)</span>` : "";
+    $("matrix-foot").innerHTML = `Updated ${esc(t.toLocaleTimeString())} · CoinGecko mode: ${esc(m.data_mode.coingecko)} · on-chain: ${esc(m.data_mode.onchain)}${errs}`;
+    renderMatrix();
+  } catch (e) {
+    $("matrix-foot").innerHTML = `<span class="err">Could not load spreads: ${esc(e.message)}</span>`;
+  } finally { $("refresh").disabled = false; }
+}
+
+/* ---------------- simulator ---------------- */
+async function loadAssets() {
+  const {assets} = await (await fetch("/api/assets")).json();
+  $("sim-asset").innerHTML = assets.map((a) => `<option value="${esc(a.mint)}">${esc(a.ticker)} · ${esc(a.underlying)}</option>`).join("");
+}
+function parseAmount() { return Number(String($("sim-amount").value).replace(/[$,\s]/g, "")); }
+function kv(label, value, cls = "") { return `<div class="kv"><span>${esc(label)}</span><span class="${cls}">${value}</span></div>`; }
+async function runSim() {
+  const amount = parseAmount();
+  const out = $("sim-out");
+  if (!(amount > 0)) { out.innerHTML = `<p class="err">Enter a USDC amount greater than zero.</p>`; return; }
+  const params = new URLSearchParams({asset: $("sim-asset").value, usdc: String(amount), slippage_bps: $("sim-slip").value});
+  if (state.wallet) params.set("taker", state.wallet);
+  $("sim-run").disabled = true; out.innerHTML = `<p class="muted">Routing ${esc(amount.toLocaleString())} USDC through Jupiter…</p>`;
+  try {
+    const res = await fetch("/api/simulate?" + params);
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.detail || r.error || res.status);
+    state.lastSim = r;
+    if (!r.quote_ok) {
+      out.innerHTML = `<p class="err">No live route: ${esc(r.error)}</p>` + kv("Spot NAV spread", pct(r.spot_nav_spread_pct), spreadCls(r.spot_nav_spread_pct));
+      return;
+    }
+    const fee = r.priority_fees && r.priority_fees.estimate;
+    const net = r.net_spread_after_costs_pct;
+    out.innerHTML = `
+      <div class="verdict"><div class="muted">NET SPREAD AFTER SLIPPAGE + FEES vs COINGECKO</div>
+        <div class="big ${spreadCls(net)}">${pct(net)}</div>
+        <span class="badge b-${esc(r.execution_signal)}">${esc(r.execution_signal)}</span></div>
+      ${kv("You receive", (r.tokens_out ?? 0).toLocaleString("en-US", {maximumFractionDigits: 6}) + " " + esc(r.asset))}
+      ${kv("Minimum (slippage)", r.min_tokens_out == null ? "—" : r.min_tokens_out.toLocaleString("en-US", {maximumFractionDigits: 6}))}
+      ${kv("Effective fill price", usd(r.effective_price_usd))}
+      ${kv("CoinGecko reference", usd(r.reference_price_usd))}
+      ${kv("Solana DEX spot", usd(r.dex_spot_price_usd))}
+      ${kv("Spot NAV spread", pct(r.spot_nav_spread_pct), spreadCls(r.spot_nav_spread_pct))}
+      ${kv("Execution spread", pct(r.execution_spread_pct), spreadCls(r.execution_spread_pct))}
+      ${kv("Worst-case spread", pct(r.worst_case_spread_pct), spreadCls(r.worst_case_spread_pct))}
+      ${kv("Price impact", r.price_impact_pct == null ? "—" : r.price_impact_pct.toFixed(3) + "%")}
+      ${kv("Network fee (p75)", fee ? fee.total_fee_sol.toFixed(6) + " SOL" + (fee.total_fee_usd != null ? " ≈ " + usd(fee.total_fee_usd, 4) : "") : "—")}
+      ${kv("Route", esc((r.route || []).join(" → ") || "—"))}
+      ${kv("Quote source", esc(r.quote_source))}
+      <div style="display:flex;gap:8px;margin-top:10px">
+        ${safeUrl(r.jupiter_ui_url) ? `<a class="btn" style="flex:1;text-align:center" href="${safeUrl(r.jupiter_ui_url)}" target="_blank" rel="noopener">OPEN IN JUPITER ↗</a>` : ""}
+        ${r.has_transaction && state.walletProvider ? `<button class="btn primary" style="flex:1" id="sim-exec">SIGN &amp; SWAP</button>` : ""}
+      </div>
+      <p class="muted" style="font:10.5px var(--mono);margin:8px 0 0">${esc(r.market_session.status)}</p>`;
+    const ex = $("sim-exec"); if (ex) ex.onclick = executeSwap;
+  } catch (e) {
+    out.innerHTML = `<p class="err">Simulation failed: ${esc(e.message)}</p>`;
+  } finally { $("sim-run").disabled = false; }
+}
+
+/* ---------------- wallets (optional) ---------------- */
+function getProvider(kind) {
+  if (kind === "phantom") return (window.phantom && window.phantom.solana) || (window.solana && window.solana.isPhantom ? window.solana : null);
+  if (kind === "solflare") return window.solflare && window.solflare.isSolflare ? window.solflare : null;
+  return null;
+}
+async function connect(kind) {
+  const p = getProvider(kind);
+  if (!p) { window.open(kind === "phantom" ? "https://phantom.com/download" : "https://solflare.com/download", "_blank", "noopener"); return; }
+  try {
+    const res = await p.connect();
+    const pk = (res && res.publicKey) || p.publicKey;
+    state.wallet = pk.toString(); state.walletProvider = p;
+    $("wallet-text").innerHTML = `<b>${esc(kind.toUpperCase())}</b> ${esc(state.wallet.slice(0, 4))}…${esc(state.wallet.slice(-4))}`;
+  } catch (e) { $("wallet-text").textContent = "Connection rejected"; }
+}
+async function executeSwap() {
+  const r = state.lastSim; if (!r || !r.transaction || !state.walletProvider) return;
+  const btn = $("sim-exec"); btn.disabled = true; btn.textContent = "AWAITING WALLET…";
+  try {
+    const web3 = await import("https://esm.sh/@solana/web3.js@1.98.0");
+    const raw = Uint8Array.from(atob(r.transaction), (c) => c.charCodeAt(0));
+    const tx = web3.VersionedTransaction.deserialize(raw);
+    const signed = await state.walletProvider.signTransaction(tx);
+    const b64 = btoa(String.fromCharCode(...signed.serialize()));
+    const res = await fetch("/api/execute", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({signed_transaction: b64, request_id: r.quote.request_id})});
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.detail || j.error || res.status);
+    const sig = j.signature;
+    $("sim-out").insertAdjacentHTML("beforeend", `<p class="neg">Submitted: ${sig ? `<a href="https://solscan.io/tx/${esc(sig)}" target="_blank" rel="noopener">${esc(sig.slice(0, 16))}… ↗</a>` : esc(j.status || "ok")}</p>`);
+  } catch (e) {
+    $("sim-out").insertAdjacentHTML("beforeend", `<p class="err">Swap not sent: ${esc(e.message)}</p>`);
+  } finally { btn.disabled = false; btn.textContent = "SIGN & SWAP"; }
+}
+
+/* ---------------- MCP demo ---------------- */
+async function mcp(method, params) {
+  $("mcp-out").textContent = "POST /mcp " + method + " …";
+  const res = await fetch("/mcp", {method: "POST", headers: {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}, body: JSON.stringify({jsonrpc: "2.0", id: Date.now(), method, params})});
+  const j = await res.json();
+  let shown = j;
+  if (j.result && j.result.structuredContent && j.result.structuredContent.rows) {
+    shown = {jsonrpc: "2.0", id: j.id, result: {isError: j.result.isError, structuredContent: {market_session: j.result.structuredContent.market_session.status, summary: j.result.structuredContent.summary, rows: j.result.structuredContent.rows.map((r) => `${r.ticker.padEnd(6)} ${pct(r.nav_spread_pct).padStart(7)}  ${r.trade_signal}`)}}};
+  } else if (j.result && j.result.tools) {
+    shown = {jsonrpc: "2.0", id: j.id, result: {tools: j.result.tools.map((t) => ({name: t.name, required: (t.inputSchema.required || [])}))}};
+  }
+  $("mcp-out").textContent = JSON.stringify(shown, null, 2);
+}
+
+/* ---------------- wiring ---------------- */
+document.querySelectorAll("#matrix th").forEach((th) => th.addEventListener("click", () => {
+  const k = th.dataset.k; if (k === "sources") return;
+  state.sortDir = state.sortKey === k ? -state.sortDir : (k === "ticker" || k === "underlying" || k === "trade_signal" ? 1 : -1);
+  state.sortKey = k; renderMatrix();
+}));
+$("class-filter").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.cls = b.dataset.c; document.querySelectorAll("#class-filter button").forEach((x) => x.classList.toggle("on", x === b)); renderMatrix();
+});
+$("matrix-body").addEventListener("click", (e) => {
+  if (e.target.closest("a")) return;
+  const tr = e.target.closest("tr[data-mint]"); if (!tr) return;
+  state.selected = tr.dataset.mint; $("sim-asset").value = tr.dataset.mint; renderMatrix();
+  $("simulator").scrollIntoView({behavior: "smooth", block: "nearest"});
+});
+$("size-chips").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  $("sim-amount").value = b.textContent; document.querySelectorAll("#size-chips button").forEach((x) => x.classList.toggle("on", x === b));
+});
+$("sim-asset").addEventListener("change", () => { state.selected = $("sim-asset").value; renderMatrix(); });
+$("sim-run").addEventListener("click", runSim);
+$("sim-amount").addEventListener("keydown", (e) => { if (e.key === "Enter") runSim(); });
+$("refresh").addEventListener("click", () => { loadMatrix(); loadFees(); });
+$("connect-phantom").addEventListener("click", () => connect("phantom"));
+$("connect-solflare").addEventListener("click", () => connect("solflare"));
+$("mcp-list").addEventListener("click", () => mcp("tools/list", {}));
+$("mcp-call").addEventListener("click", () => mcp("tools/call", {name: "get_tokenized_stock_spreads", arguments: {}}));
+$("mcp-url").textContent = location.origin + "/mcp"; $("mcp-url2").textContent = location.origin + "/mcp";
+
+setInterval(tickClock, 1000); tickClock();
+loadSession(); loadAssets().then(() => { if (state.selected) $("sim-asset").value = state.selected; });
+loadMatrix(); loadFees();
+setInterval(loadMatrix, 60000); setInterval(loadFees, 20000);
+</script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+"""Async Jupiter quote client + Solana RPC helpers (priority fees, mint decimals).
+
+Jupiter retired the original ``quote-api.jup.ag/v6`` host. Quotes are tried in
+this order and the first that answers wins (the response says which one):
+
+1. ``https://api.jup.ag/swap/v2/order``   (Swap V2, needs JUPITER_API_KEY; taker optional)
+2. ``https://api.jup.ag/swap/v1/quote``   (Metis v1, needs JUPITER_API_KEY)
+3. ``https://lite-api.jup.ag/swap/v1/quote`` (keyless free tier)
+4. ``https://quote-api.jup.ag/v6/quote``  (legacy host from the original brief)
+"""
+
+from __future__ import annotations
+
+import logging
+import statistics
+from typing import Any
+
+from .config import USDC_DECIMALS, USDC_MINT, find_asset, get_settings
+from .http_utils import UpstreamError, cache, get_json, post_json, to_float
+
+log = logging.getLogger("rwa_terminal.jupiter")
+
+# Jupiter Aggregator v6 program id (used with the USDC mint as the default fee scope).
+JUPITER_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
+DEFAULT_FEE_ACCOUNTS = (USDC_MINT, JUPITER_PROGRAM_ID)
+BASE_FEE_LAMPORTS = 5_000
+SWAP_COMPUTE_UNITS = 300_000
+LAMPORTS_PER_SOL = 1_000_000_000
+
+
+# --------------------------------------------------------------------------- Solana RPC
+
+async def rpc_call(method: str, params: list | None = None) -> Any:
+    url = get_settings().solana_rpc_url
+    payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or []}
+    data = await post_json(url, payload, source="solana-rpc")
+    if isinstance(data, dict) and data.get("error"):
+        raise UpstreamError("solana-rpc", str(data["error"].get("message", data["error"])))
+    return data.get("result") if isinstance(data, dict) else None
+
+
+def _percentile(values: list[int], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    k = (len(ordered) - 1) * pct
+    lo, hi = int(k), min(int(k) + 1, len(ordered) - 1)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (k - lo)
+
+
+async def get_priority_fees(sol_price_usd: float | None = None, accounts: list[str] | None = None) -> dict[str, Any]:
+    """Summarise ``getRecentPrioritizationFees`` (micro-lamports per CU, last ~150 slots).
+
+    With accounts given, the RPC reports per slot the fee that was needed to land
+    a transaction write-locking all of them, so scope matters:
+
+    * default (banner): ``[USDC mint, Jupiter v6 program]`` - market-wide USDC flow;
+    * per swap: the AMM pools on the Jupiter route, i.e. exactly the accounts
+      the simulated swap would contend for.
+
+    Percentiles are taken over the slots that recorded a non-zero fee; the
+    estimate prices a typical 300k-CU swap at the 75th percentile.
+    """
+    accts = [a for a in (accounts or DEFAULT_FEE_ACCOUNTS) if a][:128]
+    key = "rpc:prio:" + ",".join(accts)
+
+    async def _load() -> dict[str, Any]:
+        result = await rpc_call("getRecentPrioritizationFees", [accts])
+        fees = [int(r.get("prioritizationFee", 0)) for r in (result or []) if isinstance(r, dict)]
+        slots = [int(r.get("slot", 0)) for r in (result or []) if isinstance(r, dict)]
+        nonzero = [f for f in fees if f > 0]
+        sample = nonzero or fees
+        p50 = _percentile(sample, 0.50)
+        p75 = _percentile(sample, 0.75)
+        p90 = _percentile(sample, 0.90)
+        return {
+            "available": bool(fees),
+            "accounts": accts,
+            "slots_sampled": len(fees),
+            "latest_slot": max(slots) if slots else None,
+            "nonzero_share": round(len(nonzero) / len(fees), 3) if fees else None,
+            "micro_lamports_per_cu": {
+                "min": min(sample) if sample else 0,
+                "median": round(p50, 1),
+                "p75": round(p75, 1),
+                "p90": round(p90, 1),
+                "max": max(sample) if sample else 0,
+                "mean": round(statistics.fmean(sample), 1) if sample else 0,
+            },
+        }
+
+    try:
+        summary = dict(await cache.get_or_set(key, 10.0, _load))
+    except UpstreamError as exc:
+        return {"available": False, "error": exc.message, "accounts": accts}
+
+    p75 = summary["micro_lamports_per_cu"]["p75"]
+    priority_lamports = p75 * SWAP_COMPUTE_UNITS / 1_000_000
+    total_lamports = BASE_FEE_LAMPORTS + priority_lamports
+    total_sol = total_lamports / LAMPORTS_PER_SOL
+    level = "LOW" if p75 < 10_000 else "ELEVATED" if p75 < 200_000 else "HIGH"
+    summary["estimate"] = {
+        "compute_units": SWAP_COMPUTE_UNITS,
+        "percentile": "p75",
+        "priority_fee_lamports": round(priority_lamports),
+        "total_fee_lamports": round(total_lamports),
+        "total_fee_sol": round(total_sol, 9),
+        "total_fee_usd": round(total_sol * sol_price_usd, 6) if sol_price_usd else None,
+        "sol_price_usd": sol_price_usd,
+        "congestion": level,
+    }
+    return summary
+
+
+async def get_mint_decimals(mint: str) -> int | None:
+    """Read SPL / Token-2022 mint decimals via ``getTokenSupply`` (cached for an hour)."""
+
+    async def _load() -> int | None:
+        result = await rpc_call("getTokenSupply", [mint])
+        dec = ((result or {}).get("value") or {}).get("decimals")
+        return int(dec) if dec is not None else None
+
+    try:
+        return await cache.get_or_set(f"rpc:decimals:{mint}", 3600.0, _load)
+    except UpstreamError:
+        return None
+
+
+# --------------------------------------------------------------------------- Jupiter quotes
+
+def _route_labels(route_plan: list | None) -> list[str]:
+    labels: list[str] = []
+    for step in route_plan or []:
+        label = ((step or {}).get("swapInfo") or {}).get("label")
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
+def _normalise(raw: dict, source: str, url: str) -> dict:
+    if "priceImpact" in raw and raw.get("priceImpact") is not None:
+        impact_pct = to_float(raw.get("priceImpact"))  # V2: already percentage points
+    else:
+        frac = to_float(raw.get("priceImpactPct"))     # v1 / v6: decimal fraction
+        impact_pct = frac * 100 if frac is not None else None
+    if impact_pct is not None:
+        impact_pct = abs(impact_pct)
+    return {
+        "source": source,
+        "endpoint": url,
+        "in_amount": int(raw.get("inAmount", 0) or 0),
+        "out_amount": int(raw.get("outAmount", 0) or 0),
+        "other_amount_threshold": int(raw.get("otherAmountThreshold", 0) or 0) or None,
+        "slippage_bps": raw.get("slippageBps"),
+        "price_impact_pct": impact_pct,
+        "route": _route_labels(raw.get("routePlan")),
+        "amm_keys": [k for k in dict.fromkeys(((st or {}).get("swapInfo") or {}).get("ammKey") for st in raw.get("routePlan") or []) if k],
+        "hops": len(raw.get("routePlan") or []),
+        "router": raw.get("router") or ("metis" if "swap/v1" in url or "v6" in url else None),
+        "in_usd_value": to_float(raw.get("inUsdValue")),
+        "out_usd_value": to_float(raw.get("outUsdValue")),
+        "context_slot": raw.get("contextSlot"),
+        "request_id": raw.get("requestId"),
+        "transaction": raw.get("transaction"),
+    }
+
+
+async def get_quote(
+    input_mint: str,
+    output_mint: str,
+    amount: int,
+    slippage_bps: int = 50,
+    taker: str | None = None,
+) -> dict:
+    """Return a normalised Jupiter quote, trying the endpoints listed in the module docstring."""
+    s = get_settings()
+    key = s.jupiter_api_key.strip()
+    common = {
+        "inputMint": input_mint,
+        "outputMint": output_mint,
+        "amount": str(int(amount)),
+        "slippageBps": str(int(slippage_bps)),
+    }
+    attempts: list[tuple[str, str, dict, dict]] = []
+    if key:
+        v2_params = dict(common)
+        if taker:
+            v2_params["taker"] = taker
+        attempts.append(("jupiter-swap-v2-order", f"{s.jupiter_base_url.rstrip('/')}/swap/v2/order", v2_params, {"x-api-key": key}))
+        attempts.append(("jupiter-swap-v1", f"{s.jupiter_base_url.rstrip('/')}/swap/v1/quote", common, {"x-api-key": key}))
+    attempts.append(("jupiter-lite-v1", f"{s.jupiter_lite_url.rstrip('/')}/swap/v1/quote", common, {}))
+    attempts.append(("jupiter-legacy-v6", s.jupiter_legacy_quote_url, common, {}))
+
+    errors: list[str] = []
+    for source, url, params, headers in attempts:
+        try:
+            raw = await get_json(url, params=params, headers=headers, source=source)
+        except UpstreamError as exc:
+            errors.append(f"{source}: {exc.message}")
+            log.info("Jupiter %s failed: %s", source, exc.message)
+            continue
+        if isinstance(raw, dict) and raw.get("outAmount") and not raw.get("error"):
+            quote = _normalise(raw, source, url)
+            quote["fallback_errors"] = errors
+            return quote
+        errors.append(f"{source}: {(raw or {}).get('error') or (raw or {}).get('errorMessage') or 'no route'}")
+    raise UpstreamError("jupiter", "; ".join(errors) or "no Jupiter endpoint answered")
+
+
+async def quote_usdc_to_asset(identifier: str, usdc_amount: float, slippage_bps: int = 50, taker: str | None = None) -> dict:
+    """Quote USDC -> tokenized asset and return amounts in UI units."""
+    asset = find_asset(identifier)
+    if asset is None:
+        raise ValueError(f"Unknown tokenized asset: {identifier!r}")
+    if not (usdc_amount > 0):
+        raise ValueError("usdc_amount must be positive")
+    if usdc_amount > 10_000_000:
+        raise ValueError("usdc_amount is capped at 10,000,000 USDC")
+    if not (0 < slippage_bps <= 1000):
+        raise ValueError("slippage_bps must be between 1 and 1000")
+
+    raw_amount = int(round(usdc_amount * 10**USDC_DECIMALS))
+    quote = await get_quote(USDC_MINT, asset.mint, raw_amount, slippage_bps, taker)
+    decimals = await get_mint_decimals(asset.mint) or asset.default_decimals
+    out_ui = quote["out_amount"] / 10**decimals
+    min_ui = (quote["other_amount_threshold"] / 10**decimals) if quote["other_amount_threshold"] else None
+    quote.update(
+        {
+            "asset": asset.ticker,
+            "output_mint": asset.mint,
+            "input_mint": USDC_MINT,
+            "usdc_in": usdc_amount,
+            "output_decimals": decimals,
+            "tokens_out": out_ui,
+            "min_tokens_out": min_ui,
+            "effective_price_usd": (usdc_amount / out_ui) if out_ui > 0 else None,
+            "worst_case_price_usd": (usdc_amount / min_ui) if min_ui else None,
+            "jupiter_ui_url": f"https://jup.ag/swap/{USDC_MINT}-{asset.mint}",
+        }
+    )
+    return quote

@@ -1,0 +1,315 @@
+"""Deterministic NAV-spread signals for Solana tokenized stocks and RWAs.
+
+* ``nav_spread_pct``  = (Solana DEX price - CoinGecko reference) / reference * 100
+* ``trade_signal``    = DISCOUNT_BUY (<= -0.5%) | FAIR_VALUE | PREMIUM_OVERPRICED (>= +0.5%)
+* ``market_session_status`` from US Eastern time against the NYSE/NASDAQ calendar.
+
+All functions are pure given their inputs (``now`` is injectable) so the
+signals are reproducible and unit-testable.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from . import coingecko_rwa as cg
+from . import jupiter_quote as jup
+from .config import ASSETS, Asset, find_asset, get_settings
+from .http_utils import UpstreamError, to_float
+
+ET = ZoneInfo("America/New_York")
+MARKET_OPEN = time(9, 30)
+MARKET_CLOSE = time(16, 0)
+EARLY_CLOSE = time(13, 0)
+
+STATUS_OPEN = "US MARKET OPEN (Tight Arbitrage)"
+STATUS_CLOSED = "AFTER-HOURS / WEEKEND (Wide On-Chain Spread Risk)"
+
+SIGNAL_DISCOUNT = "DISCOUNT_BUY"
+SIGNAL_FAIR = "FAIR_VALUE"
+SIGNAL_PREMIUM = "PREMIUM_OVERPRICED"
+SIGNAL_NO_DATA = "NO_DATA"
+
+# Below this pool depth a spread is flagged: a few hundred dollars can move the price.
+THIN_LIQUIDITY_USD = 50_000.0
+
+# NYSE full-day closures (published NYSE holiday calendar).
+NYSE_HOLIDAYS: dict[date, str] = {
+    date(2025, 1, 1): "New Year's Day", date(2025, 1, 9): "National Day of Mourning",
+    date(2025, 1, 20): "Martin Luther King Jr. Day", date(2025, 2, 17): "Washington's Birthday",
+    date(2025, 4, 18): "Good Friday", date(2025, 5, 26): "Memorial Day", date(2025, 6, 19): "Juneteenth",
+    date(2025, 7, 4): "Independence Day", date(2025, 9, 1): "Labor Day",
+    date(2025, 11, 27): "Thanksgiving Day", date(2025, 12, 25): "Christmas Day",
+    date(2026, 1, 1): "New Year's Day", date(2026, 1, 19): "Martin Luther King Jr. Day",
+    date(2026, 2, 16): "Washington's Birthday", date(2026, 4, 3): "Good Friday",
+    date(2026, 5, 25): "Memorial Day", date(2026, 6, 19): "Juneteenth",
+    date(2026, 7, 3): "Independence Day (observed)", date(2026, 9, 7): "Labor Day",
+    date(2026, 11, 26): "Thanksgiving Day", date(2026, 12, 25): "Christmas Day",
+    date(2027, 1, 1): "New Year's Day", date(2027, 1, 18): "Martin Luther King Jr. Day",
+    date(2027, 2, 15): "Washington's Birthday", date(2027, 3, 26): "Good Friday",
+    date(2027, 5, 31): "Memorial Day", date(2027, 6, 18): "Juneteenth (observed)",
+    date(2027, 7, 5): "Independence Day (observed)", date(2027, 9, 6): "Labor Day",
+    date(2027, 11, 25): "Thanksgiving Day", date(2027, 12, 24): "Christmas Day (observed)",
+}
+# 13:00 ET early closes.
+NYSE_EARLY_CLOSES: set[date] = {
+    date(2025, 7, 3), date(2025, 11, 28), date(2025, 12, 24),
+    date(2026, 11, 27), date(2026, 12, 24),
+    date(2027, 11, 26),
+}
+
+
+# --------------------------------------------------------------------------- pure signal maths
+
+def compute_nav_spread_pct(dex_price: float | None, reference_price: float | None) -> float | None:
+    if dex_price is None or reference_price is None or reference_price <= 0 or dex_price <= 0:
+        return None
+    return round((dex_price - reference_price) / reference_price * 100.0, 4)
+
+
+def classify_signal(spread_pct: float | None, threshold: float | None = None) -> str:
+    t = get_settings().signal_threshold_pct if threshold is None else threshold
+    if spread_pct is None:
+        return SIGNAL_NO_DATA
+    if spread_pct <= -t:
+        return SIGNAL_DISCOUNT
+    if spread_pct >= t:
+        return SIGNAL_PREMIUM
+    return SIGNAL_FAIR
+
+
+def _next_session_open(now_et: datetime) -> datetime:
+    day = now_et.date()
+    if now_et.time() >= MARKET_OPEN:
+        day += timedelta(days=1)
+    while day.weekday() >= 5 or day in NYSE_HOLIDAYS:
+        day += timedelta(days=1)
+    return datetime.combine(day, MARKET_OPEN, tzinfo=ET)
+
+
+def market_session_status(now: datetime | None = None) -> dict[str, Any]:
+    """Classify the current moment against NYSE/NASDAQ regular hours (09:30-16:00 ET)."""
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_et = now_utc.astimezone(ET)
+    today = now_et.date()
+    close_t = EARLY_CLOSE if today in NYSE_EARLY_CLOSES else MARKET_CLOSE
+
+    if now_et.weekday() >= 5:
+        is_open, reason = False, "Weekend"
+    elif today in NYSE_HOLIDAYS:
+        is_open, reason = False, f"NYSE holiday: {NYSE_HOLIDAYS[today]}"
+    elif now_et.time() < MARKET_OPEN:
+        is_open, reason = False, "Pre-market"
+    elif now_et.time() >= close_t:
+        is_open, reason = False, "After-hours" + (" (early close day)" if close_t == EARLY_CLOSE else "")
+    else:
+        is_open, reason = True, "Regular session" + (" (early close 13:00 ET)" if close_t == EARLY_CLOSE else "")
+
+    if is_open:
+        next_change = datetime.combine(today, close_t, tzinfo=ET)
+        next_label = "Market closes"
+    else:
+        next_change = _next_session_open(now_et)
+        next_label = "Market opens"
+
+    return {
+        "status": STATUS_OPEN if is_open else STATUS_CLOSED,
+        "is_open": is_open,
+        "reason": reason,
+        "now_et": now_et.isoformat(timespec="seconds"),
+        "now_utc": now_utc.isoformat(timespec="seconds"),
+        "next_change_label": next_label,
+        "next_change_et": next_change.isoformat(timespec="minutes"),
+        "seconds_to_next_change": int((next_change - now_et).total_seconds()),
+        "risk_note": (
+            "Underlying venue is live: arbitrageurs can hedge, so on-chain spreads should stay tight."
+            if is_open
+            else "Underlying venue is shut: on-chain prices float without a hedge, expect wider and stickier spreads."
+        ),
+    }
+
+
+# --------------------------------------------------------------------------- matrix assembly
+
+def _reference_for(asset: Asset, token: dict | None, markets: dict) -> tuple[str | None, dict | None]:
+    """Find the CoinGecko market row for an asset: linked coin id first, then symbol."""
+    coin_id = (token or {}).get("coingecko_coin_id")
+    if coin_id and coin_id in markets.get("by_id", {}):
+        return coin_id, markets["by_id"][coin_id]
+    row = markets.get("by_symbol", {}).get(asset.ticker.lower())
+    if row:
+        return row.get("id"), row
+    return coin_id, None
+
+
+async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
+    """Assemble the full Tokenized Stocks & RWA spread matrix."""
+    mints = [a.mint for a in ASSETS]
+    markets_task = cg.fetch_reference_markets()
+    onchain_task = cg.fetch_onchain_tokens(mints)
+    markets, onchain = await asyncio.gather(markets_task, onchain_task, return_exceptions=True)
+
+    errors: list[str] = []
+    if isinstance(markets, Exception):
+        errors.append(f"coingecko markets: {getattr(markets, 'message', markets)}")
+        markets = {"by_id": {}, "by_symbol": {}, "errors": [], "categories_ok": []}
+    else:
+        errors.extend(f"coingecko category {e}" for e in markets.get("errors", []))
+    if isinstance(onchain, Exception):
+        errors.append(f"geckoterminal: {getattr(onchain, 'message', onchain)}")
+        onchain = {"tokens": {}, "mode": cg.access_mode(), "errors": []}
+    else:
+        errors.extend(f"geckoterminal: {e}" for e in onchain.get("errors", []))
+    tokens: dict[str, dict] = onchain.get("tokens", {})
+
+    # Coin ids linked on-chain but not present in the category scan: price them directly.
+    missing_ids = []
+    for a in ASSETS:
+        coin_id, row = _reference_for(a, tokens.get(a.mint), markets)
+        if coin_id and row is None:
+            missing_ids.append(coin_id)
+    simple: dict[str, dict] = {}
+    if missing_ids:
+        try:
+            simple = await cg.fetch_simple_prices(missing_ids)
+        except UpstreamError as exc:
+            errors.append(f"coingecko simple/price: {exc.message}")
+
+    rows = []
+    for a in ASSETS:
+        tok = tokens.get(a.mint)
+        coin_id, mrow = _reference_for(a, tok, markets)
+        ref_price = to_float((mrow or {}).get("current_price"))
+        ref_change = to_float((mrow or {}).get("price_change_percentage_24h"))
+        ref_updated = (mrow or {}).get("last_updated")
+        if ref_price is None and coin_id and coin_id in simple:
+            ref_price = to_float(simple[coin_id].get("usd"))
+            ref_change = to_float(simple[coin_id].get("usd_24h_change"))
+            ts = simple[coin_id].get("last_updated_at")
+            ref_updated = datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None
+
+        dex_price = (tok or {}).get("price_usd")
+        spread = compute_nav_spread_pct(dex_price, ref_price)
+        pool = (tok or {}).get("top_pool") or {}
+        rows.append(
+            {
+                "ticker": a.ticker,
+                "underlying": a.underlying,
+                "underlying_symbol": a.underlying_symbol,
+                "asset_class": a.asset_class,
+                "issuer": a.issuer,
+                "mint": a.mint,
+                "coingecko_id": coin_id,
+                "dex_price_usd": dex_price,
+                "reference_price_usd": ref_price,
+                "reference_change_24h_pct": ref_change,
+                "reference_last_updated": ref_updated,
+                "nav_spread_pct": spread,
+                "trade_signal": classify_signal(spread),
+                "liquidity_usd": (tok or {}).get("liquidity_usd"),
+                "thin_liquidity": ((tok or {}).get("liquidity_usd") or 0) < THIN_LIQUIDITY_USD,
+                "volume_24h_usd": (tok or {}).get("volume_24h_usd"),
+                "market_cap_usd": to_float((mrow or {}).get("market_cap")) or (tok or {}).get("market_cap_usd"),
+                "top_pool": pool or None,
+                "pool_count": (tok or {}).get("pool_count", 0),
+                "sources": cg.attribution_urls(a.mint, coin_id, pool.get("address")),
+            }
+        )
+
+    priced = [r for r in rows if r["nav_spread_pct"] is not None]
+    summary = {
+        "assets": len(rows),
+        "priced": len(priced),
+        "discounts": sum(r["trade_signal"] == SIGNAL_DISCOUNT for r in rows),
+        "premiums": sum(r["trade_signal"] == SIGNAL_PREMIUM for r in rows),
+        "fair": sum(r["trade_signal"] == SIGNAL_FAIR for r in rows),
+        "avg_abs_spread_pct": round(sum(abs(r["nav_spread_pct"]) for r in priced) / len(priced), 4) if priced else None,
+        "widest": max(priced, key=lambda r: abs(r["nav_spread_pct"]))["ticker"] if priced else None,
+        "total_liquidity_usd": sum(r["liquidity_usd"] or 0 for r in rows),
+    }
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "market_session": market_session_status(now),
+        "data_mode": {"coingecko": cg.access_mode(), "onchain": onchain.get("mode")},
+        "signal_threshold_pct": get_settings().signal_threshold_pct,
+        "summary": summary,
+        "rows": rows,
+        "errors": errors,
+        "attribution": "Price data by CoinGecko (coingecko.com) and GeckoTerminal (geckoterminal.com).",
+    }
+
+
+async def simulate_swap(identifier: str, usdc_amount: float, slippage_bps: int = 50, taker: str | None = None) -> dict[str, Any]:
+    """Quote USDC -> asset on Jupiter and compare the fill to the CoinGecko reference."""
+    asset = find_asset(identifier)
+    if asset is None:
+        raise ValueError(f"Unknown tokenized asset: {identifier!r}. Use a ticker such as NVDAx or a verified mint.")
+
+    quote_task = jup.quote_usdc_to_asset(asset.mint, usdc_amount, slippage_bps, taker)
+    matrix_task = build_spread_matrix()
+    sol_task = cg.fetch_sol_price()
+    quote, matrix, sol_price = await asyncio.gather(quote_task, matrix_task, sol_task, return_exceptions=True)
+    if isinstance(quote, ValueError):
+        raise quote
+    if isinstance(sol_price, Exception):
+        sol_price = None
+    # Fee scope: the AMM pools this exact route touches (falls back to the default scope).
+    fee_accounts = quote.get("amm_keys") if isinstance(quote, dict) else None
+    fees = await jup.get_priority_fees(sol_price, fee_accounts or None)
+    if fee_accounts and fees.get("available") and not (fees.get("nonzero_share") or 0):
+        fees = await jup.get_priority_fees(sol_price)
+
+    row = None
+    if not isinstance(matrix, Exception):
+        row = next((r for r in matrix["rows"] if r["mint"] == asset.mint), None)
+    ref = (row or {}).get("reference_price_usd")
+    dex = (row or {}).get("dex_price_usd")
+
+    result: dict[str, Any] = {
+        "asset": asset.ticker,
+        "underlying": asset.underlying,
+        "output_mint": asset.mint,
+        "usdc_in": usdc_amount,
+        "slippage_bps": slippage_bps,
+        "reference_price_usd": ref,
+        "dex_spot_price_usd": dex,
+        "spot_nav_spread_pct": compute_nav_spread_pct(dex, ref),
+        "market_session": market_session_status(),
+        "priority_fees": fees,
+        "sources": (row or {}).get("sources") or cg.attribution_urls(asset.mint, None, None),
+    }
+    if isinstance(quote, Exception):
+        result.update({"quote_ok": False, "error": getattr(quote, "message", str(quote))})
+        return result
+
+    eff = quote.get("effective_price_usd")
+    worst = quote.get("worst_case_price_usd")
+    fee_usd = (fees.get("estimate") or {}).get("total_fee_usd") or 0.0
+    all_in_price = ((usdc_amount + fee_usd) / quote["tokens_out"]) if quote.get("tokens_out") else None
+    exec_spread = compute_nav_spread_pct(eff, ref)
+    net_spread = compute_nav_spread_pct(all_in_price, ref)
+    result.update(
+        {
+            "quote_ok": True,
+            "quote": {k: v for k, v in quote.items() if k != "transaction"},
+            "has_transaction": bool(quote.get("transaction")),
+            "transaction": quote.get("transaction"),
+            "tokens_out": quote.get("tokens_out"),
+            "min_tokens_out": quote.get("min_tokens_out"),
+            "effective_price_usd": eff,
+            "worst_case_price_usd": worst,
+            "all_in_price_usd": all_in_price,
+            "price_impact_pct": quote.get("price_impact_pct"),
+            "execution_spread_pct": exec_spread,
+            "worst_case_spread_pct": compute_nav_spread_pct(worst, ref),
+            "net_spread_after_costs_pct": net_spread,
+            "execution_signal": classify_signal(net_spread),
+            "route": quote.get("route"),
+            "quote_source": quote.get("source"),
+            "jupiter_ui_url": quote.get("jupiter_ui_url"),
+        }
+    )
+    return result
