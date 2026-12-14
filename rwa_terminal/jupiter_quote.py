@@ -11,11 +11,12 @@ this order and the first that answers wins (the response says which one):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import statistics
 from typing import Any
 
-from .config import USDC_DECIMALS, USDC_MINT, find_asset, get_settings
+from .config import ASSETS, USDC_DECIMALS, USDC_MINT, find_asset, get_settings
 from .http_utils import UpstreamError, cache, get_json, post_json, to_float
 
 log = logging.getLogger("rwa_terminal.jupiter")
@@ -350,3 +351,45 @@ async def build_swap_transaction(
         "source": source,
         "network": "solana-mainnet",
     }
+
+
+# --------------------------------------------------------------------------- wallet balances
+
+TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"  # xStocks are Token-2022 mints
+
+
+async def get_wallet_balances(owner: str) -> dict:
+    """SOL, USDC and tracked xStock / RWA balances of a wallet (read-only, via Solana RPC)."""
+    if not is_solana_pubkey(owner):
+        raise ValueError("owner must be a base58 Solana public key")
+
+    async def _load() -> dict:
+        tracked = {a.mint: a for a in ASSETS}
+        cfg = {"encoding": "jsonParsed", "commitment": "confirmed"}
+        lamports, spl, t22 = await asyncio.gather(
+            rpc_call("getBalance", [owner, {"commitment": "confirmed"}]),
+            rpc_call("getTokenAccountsByOwner", [owner, {"programId": TOKEN_PROGRAM_ID}, cfg]),
+            rpc_call("getTokenAccountsByOwner", [owner, {"programId": TOKEN_2022_PROGRAM_ID}, cfg]),
+        )
+        amounts: dict[str, float] = {}
+        for res in (spl, t22):
+            for acc in (res or {}).get("value") or []:
+                info = ((((acc or {}).get("account") or {}).get("data") or {}).get("parsed") or {}).get("info") or {}
+                mint = info.get("mint")
+                ui = to_float((info.get("tokenAmount") or {}).get("uiAmountString"))
+                if mint and ui is not None and (mint == USDC_MINT or mint in tracked):
+                    amounts[mint] = amounts.get(mint, 0.0) + ui
+        return {
+            "owner": owner,
+            "sol": ((lamports or {}).get("value") or 0) / LAMPORTS_PER_SOL,
+            "usdc": amounts.get(USDC_MINT, 0.0),
+            "holdings": [
+                {"ticker": a.ticker, "mint": a.mint, "amount": amounts[a.mint]}
+                for a in ASSETS
+                if amounts.get(a.mint)
+            ],
+            "explorer_url": f"https://solscan.io/account/{owner}",
+        }
+
+    return await cache.get_or_set(f"rpc:wallet:{owner}", 15.0, _load)

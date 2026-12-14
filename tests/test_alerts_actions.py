@@ -78,3 +78,9 @@ def test_swap_tx_and_actions_reject_bad_input_offline():
     too_big = client.post("/api/actions/buy/NVDAx?amount=999999", json={"account": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"})
     assert too_big.status_code == 400
     assert client.get("/icon.svg").headers["content-type"].startswith("image/svg+xml")
+
+
+def test_wallet_balances_rejects_bad_owner_offline():
+    client = TestClient(app)
+    r = client.get("/api/wallet/not-a-wallet-address-0000000000000000")
+    assert r.status_code == 400 and "public key" in r.json()["detail"]

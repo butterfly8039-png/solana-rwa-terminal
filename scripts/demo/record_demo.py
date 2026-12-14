@@ -581,7 +581,7 @@ async def sim_perform(page: Page) -> None:
     for i in (1, 3, 4, 7, 9, 10):
         await glide(page, f"#sim-out .kv:nth-of-type({i})", steps=12)
         await page.wait_for_timeout(700)
-    await glide(page, "#connect-phantom")
+    await glide(page, "#wallet-btn")
 
 
 # 9 · agents -----------------------------------------------------------------

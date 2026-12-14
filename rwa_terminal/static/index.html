@@ -35,6 +35,31 @@ button,input,select{font:inherit;color:inherit}
 .pill.closed{color:var(--amber);border-color:#6b4a10;background:var(--amber-d)}
 .pill.open .dot{animation:pulse 1.6s infinite}
 @keyframes pulse{50%{opacity:.35}}
+/* wallet CTA */
+.wmenu{position:relative}
+.cta{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:4px;border:1px solid #ffbe4d;cursor:pointer;
+  background:linear-gradient(180deg,#ffbe4d,#f5a524);color:#111;font:800 12px var(--mono);letter-spacing:.08em;
+  box-shadow:0 0 0 0 rgba(245,165,36,.55),0 4px 18px rgba(245,165,36,.25);animation:ring 2.4s infinite}
+.cta:hover{filter:brightness(1.08)}
+.cta svg{width:15px;height:15px}
+.cta.on{background:#0f1a14;color:var(--text);border-color:#1d5c3b;box-shadow:none;animation:none;font-weight:600;letter-spacing:.02em}
+.cta.on .gd{display:inline-block;margin-right:8px;width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+.cta.on .bal{margin-left:8px;color:var(--dim);border-left:1px solid var(--line2);padding-left:8px}
+@keyframes ring{70%{box-shadow:0 0 0 10px rgba(245,165,36,0),0 4px 18px rgba(245,165,36,.25)}100%{box-shadow:0 0 0 0 rgba(245,165,36,0),0 4px 18px rgba(245,165,36,.25)}}
+.wpop{position:absolute;right:0;top:calc(100% + 8px);width:320px;background:#0d1118;border:1px solid var(--line2);border-radius:6px;
+  box-shadow:0 18px 40px rgba(0,0,0,.55);padding:12px;display:none;z-index:30}
+.wpop.show{display:block}
+.wpop h3{margin:0 0 10px;font:700 11px var(--mono);letter-spacing:.12em;color:var(--amber);text-transform:uppercase}
+.wopt{display:flex;align-items:center;gap:10px;width:100%;padding:10px;margin-bottom:6px;border:1px solid var(--line2);border-radius:4px;background:#121722;cursor:pointer;text-align:left}
+.wopt:hover{border-color:var(--amber)}
+.wopt .ic{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;font:800 13px var(--sans);color:#fff}
+.wopt b{flex:1;font:600 13px var(--sans)}
+.wopt em{font:600 10px var(--mono);font-style:normal;color:var(--green)} .wopt em.no{color:var(--mute)}
+.wrow{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line);font:12px var(--mono)}
+.wrow span:first-child{color:var(--dim)}
+.waddr{font:11px var(--mono);word-break:break-all;color:var(--text);background:#121722;padding:7px 8px;border-radius:3px;margin-bottom:8px}
+.wact{display:flex;gap:6px;margin-top:10px} .wact .btn{flex:1;text-align:center}
+.wnote{font:10.5px var(--mono);color:var(--mute);margin-top:8px}
 /* fee banner */
 .banner{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--line);background:var(--panel)}
 .banner .cell{padding:9px 18px;border-right:1px solid var(--line);min-width:150px}
@@ -147,6 +172,10 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
   <div class="tick"><label id="next-label">Next session</label><span class="num" id="countdown">--</span></div>
   <div class="spacer"></div>
   <span class="pill closed" id="session-pill"><span class="dot"></span><span id="session-text">LOADING SESSION…</span></span>
+  <div class="wmenu" id="wallet-wrap">
+    <button class="cta" id="wallet-btn" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2z"/><circle cx="16" cy="14.5" r="1.3" fill="currentColor"/></svg><span id="wallet-btn-text">CONNECT WALLET</span></button>
+    <div class="wpop" id="wallet-pop" role="menu"></div>
+  </div>
 </header>
 
 <section class="banner" aria-label="Solana network">
@@ -486,15 +515,95 @@ function getProvider(kind) {
   if (kind === "solflare") return window.solflare && window.solflare.isSolflare ? window.solflare : null;
   return null;
 }
+const WALLETS = {
+  phantom: {name: "Phantom", color: "#ab9ff2", url: "https://phantom.com/download"},
+  solflare: {name: "Solflare", color: "#fc7d22", url: "https://solflare.com/download"},
+};
+const short = (a) => a ? a.slice(0, 4) + "…" + a.slice(-4) : "";
+function setConnected(kind, p, pk) {
+  state.wallet = pk.toString(); state.walletProvider = p; state.walletKind = kind;
+  localStorage.setItem("rwa-wallet", kind);
+  if (typeof p.on === "function" && !p.__rwaBound) {
+    p.__rwaBound = true;
+    p.on("accountChanged", (npk) => { if (npk) { state.wallet = npk.toString(); state.balances = null; renderWallet(); loadBalances(); } else disconnectWallet(); });
+    p.on("disconnect", () => { if (state.walletProvider === p) clearWallet(); });
+  }
+  state.balances = null; renderWallet(); loadBalances();
+  if (state.lastSim && state.lastSim.quote_ok) runSim();
+}
 async function connect(kind) {
   const p = getProvider(kind);
-  if (!p) { window.open(kind === "phantom" ? "https://phantom.com/download" : "https://solflare.com/download", "_blank", "noopener"); return; }
+  if (!p) { window.open(WALLETS[kind].url, "_blank", "noopener"); return; }
   try {
     const res = await p.connect();
-    const pk = (res && res.publicKey) || p.publicKey;
-    state.wallet = pk.toString(); state.walletProvider = p;
-    $("wallet-text").innerHTML = `<b>${esc(kind.toUpperCase())}</b> ${esc(state.wallet.slice(0, 4))}…${esc(state.wallet.slice(-4))}`;
-  } catch (e) { $("wallet-text").textContent = "Connection rejected"; }
+    setConnected(kind, p, (res && res.publicKey) || p.publicKey);
+    closeWalletPop();
+  } catch (e) { $("wallet-text").textContent = "Connection rejected in wallet"; }
+}
+function clearWallet() {
+  state.wallet = null; state.walletProvider = null; state.walletKind = null; state.balances = null;
+  localStorage.removeItem("rwa-wallet"); renderWallet();
+}
+async function disconnectWallet() {
+  const p = state.walletProvider;
+  clearWallet(); closeWalletPop();
+  try { if (p && p.disconnect) await p.disconnect(); } catch (e) {}
+  if (state.lastSim && state.lastSim.quote_ok) runSim();
+}
+async function loadBalances() {
+  if (!state.wallet) return;
+  const owner = state.wallet;
+  try {
+    const res = await fetch("/api/wallet/" + encodeURIComponent(owner)); const b = await res.json();
+    if (!res.ok) throw new Error(b.detail || b.error || res.status);
+    if (state.wallet === owner) { state.balances = b; renderWallet(); }
+  } catch (e) { if (state.wallet === owner) { state.balances = {error: e.message}; renderWallet(); } }
+}
+function holdingValue(h) {
+  const row = state.rows.find((r) => r.mint === h.mint);
+  return row && row.dex_price_usd != null ? h.amount * row.dex_price_usd : null;
+}
+function renderWallet() {
+  const btn = $("wallet-btn"), b = state.balances;
+  if (state.wallet) {
+    btn.classList.add("on");
+    const bal = b && !b.error ? `${b.sol.toFixed(3)} SOL · ${b.usdc.toLocaleString("en-US", {maximumFractionDigits: 2})} USDC` : (b && b.error ? "balance n/a" : "loading…");
+    $("wallet-btn-text").innerHTML = `<span class="gd"></span>${esc(short(state.wallet))}<span class="bal">${esc(bal)}</span>`;
+    btn.querySelector("svg").style.display = "none";
+    $("wallet-text").innerHTML = `<b>${esc(WALLETS[state.walletKind].name.toUpperCase())}</b> ${esc(short(state.wallet))}`;
+    $("connect-phantom").style.display = $("connect-solflare").style.display = "none";
+  } else {
+    btn.classList.remove("on");
+    $("wallet-btn-text").textContent = "CONNECT WALLET";
+    btn.querySelector("svg").style.display = "";
+    $("wallet-text").textContent = "Wallet not connected (optional)";
+    $("connect-phantom").style.display = $("connect-solflare").style.display = "";
+  }
+  if ($("wallet-pop").classList.contains("show")) renderWalletPop();
+}
+function renderWalletPop() {
+  const pop = $("wallet-pop");
+  if (!state.wallet) {
+    pop.innerHTML = `<h3>Connect a Solana wallet</h3>` + Object.entries(WALLETS).map(([k, w]) => {
+      const found = !!getProvider(k);
+      return `<button class="wopt" data-w="${k}"><span class="ic" style="background:${w.color}">${w.name[0]}</span><b>${w.name}</b><em class="${found ? "" : "no"}">${found ? "DETECTED" : "INSTALL ↗"}</em></button>`;
+    }).join("") + `<div class="wnote">Connecting only shares your public address. Nothing is signed until you approve a swap in the wallet.</div>`;
+    return;
+  }
+  const b = state.balances || {};
+  const rows = b.error ? `<div class="wrow"><span>Balances</span><span class="err">${esc(b.error)}</span></div>` : !b.owner ? `<div class="wrow"><span>Balances</span><span>loading…</span></div>` :
+    `<div class="wrow"><span>SOL</span><span>${b.sol.toFixed(4)}</span></div><div class="wrow"><span>USDC</span><span>${b.usdc.toLocaleString("en-US", {maximumFractionDigits: 2})}</span></div>` +
+    b.holdings.map((h) => { const v = holdingValue(h); return `<div class="wrow"><span>${esc(h.ticker)}</span><span>${h.amount.toLocaleString("en-US", {maximumFractionDigits: 6})}${v != null ? " ≈ " + usd(v) : ""}</span></div>`; }).join("") +
+    (b.holdings.length ? "" : `<div class="wrow"><span>xStocks / RWA</span><span class="muted">none held</span></div>`);
+  pop.innerHTML = `<h3>${esc(WALLETS[state.walletKind].name)} connected</h3><div class="waddr">${esc(state.wallet)}</div>${rows}
+    <div class="wact"><button class="btn" id="w-copy">COPY</button><a class="btn" href="https://solscan.io/account/${esc(state.wallet)}" target="_blank" rel="noopener">SOLSCAN ↗</a><button class="btn" id="w-disc">DISCONNECT</button></div>`;
+}
+function openWalletPop() { renderWalletPop(); $("wallet-pop").classList.add("show"); $("wallet-btn").setAttribute("aria-expanded", "true"); if (state.wallet) loadBalances(); }
+function closeWalletPop() { $("wallet-pop").classList.remove("show"); $("wallet-btn").setAttribute("aria-expanded", "false"); }
+async function eagerConnect() {
+  const kind = localStorage.getItem("rwa-wallet"); if (!kind || !WALLETS[kind]) return;
+  const p = getProvider(kind); if (!p) return;
+  try { const res = await p.connect({onlyIfTrusted: true}); setConnected(kind, p, (res && res.publicKey) || p.publicKey); } catch (e) {}
 }
 async function executeSwap() {
   const r = state.lastSim; if (!r || !r.transaction || !state.walletProvider) return;
@@ -530,6 +639,7 @@ async function signKeyless() {
     const tx = web3.VersionedTransaction.deserialize(Uint8Array.from(atob(t.transaction), (c) => c.charCodeAt(0)));
     const sent = await state.walletProvider.signAndSendTransaction(tx);
     const sig = sent && (sent.signature || sent);
+    setTimeout(loadBalances, 8000);
     $("sim-out").insertAdjacentHTML("beforeend", `<p class="neg">Sent by your wallet: <a href="https://solscan.io/tx/${esc(String(sig))}" target="_blank" rel="noopener">${esc(String(sig).slice(0, 16))}… ↗</a></p>`);
   } catch (e) {
     $("sim-out").insertAdjacentHTML("beforeend", `<p class="err">Swap not sent: ${esc(e.message || e)}</p>`);
@@ -752,6 +862,17 @@ $("sim-amount").addEventListener("keydown", (e) => { if (e.key === "Enter") runS
 $("refresh").addEventListener("click", () => { loadMatrix(); loadFees(); });
 $("connect-phantom").addEventListener("click", () => connect("phantom"));
 $("connect-solflare").addEventListener("click", () => connect("solflare"));
+$("wallet-btn").addEventListener("click", (e) => { e.stopPropagation(); $("wallet-pop").classList.contains("show") ? closeWalletPop() : openWalletPop(); });
+$("wallet-pop").addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const opt = e.target.closest(".wopt"); if (opt) return connect(opt.dataset.w);
+  if (e.target.id === "w-disc") return disconnectWallet();
+  if (e.target.id === "w-copy") { try { await navigator.clipboard.writeText(state.wallet); e.target.textContent = "COPIED"; } catch (err) {} }
+});
+document.addEventListener("click", closeWalletPop);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeWalletPop(); });
+window.addEventListener("load", () => setTimeout(eagerConnect, 300));
+setInterval(() => { if (state.wallet) loadBalances(); }, 30000);
 $("mcp-list").addEventListener("click", () => mcp("tools/list", {}));
 $("mcp-call").addEventListener("click", () => mcp("tools/call", {name: "get_tokenized_stock_spreads", arguments: {}}));
 $("mcp-url").textContent = location.origin + "/mcp"; $("mcp-url2").textContent = location.origin + "/mcp";

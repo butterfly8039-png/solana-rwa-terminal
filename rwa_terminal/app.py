@@ -162,6 +162,15 @@ async def premium_alerts(
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.get("/api/wallet/{owner}")
+async def wallet_balances(owner: str):
+    """SOL, USDC and tracked xStock balances for a connected wallet (read-only)."""
+    try:
+        return await jup.get_wallet_balances(owner)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class SwapTxRequest(BaseModel):
     asset: str = Field(..., min_length=2, max_length=44)
     usdc: float = Field(..., gt=0, le=1_000_000)
