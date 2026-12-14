@@ -239,3 +239,114 @@ async def quote_usdc_to_asset(identifier: str, usdc_amount: float, slippage_bps:
         }
     )
     return quote
+
+
+# --------------------------------------------------------------------------- unsigned swap transactions
+
+_BASE58 = set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+MAX_PRIORITY_FEE_LAMPORTS = 1_000_000  # 0.001 SOL cap on the priority fee Jupiter may set
+
+
+def is_solana_pubkey(value: str | None) -> bool:
+    """Cheap shape check for a base58 Solana public key (32 bytes encode to 32-44 chars)."""
+    return bool(value) and 32 <= len(value) <= 44 and set(value) <= _BASE58
+
+
+async def build_swap_transaction(
+    identifier: str,
+    usdc_amount: float,
+    user_public_key: str,
+    slippage_bps: int = 50,
+    max_price_impact_pct: float = 3.0,
+) -> dict:
+    """Build an *unsigned* USDC -> asset swap transaction for ``user_public_key``.
+
+    Works without any key: it uses Jupiter's keyless Metis v1 host
+    (``lite-api.jup.ag/swap/v1/quote`` + ``/swap/v1/swap``), or ``api.jup.ag``
+    when JUPITER_API_KEY is set. The server never sees a private key: the
+    wallet signs and sends the returned base64 ``VersionedTransaction`` itself.
+    """
+    asset = find_asset(identifier)
+    if asset is None:
+        raise ValueError(f"Unknown tokenized asset: {identifier!r}")
+    if not is_solana_pubkey(user_public_key):
+        raise ValueError("user_public_key must be a base58 Solana public key")
+    if not (0 < usdc_amount <= 1_000_000):
+        raise ValueError("usdc_amount must be between 0 and 1,000,000 USDC")
+    if not (0 < slippage_bps <= 1000):
+        raise ValueError("slippage_bps must be between 1 and 1000")
+
+    s = get_settings()
+    key = s.jupiter_api_key.strip()
+    base = (s.jupiter_base_url if key else s.jupiter_lite_url).rstrip("/")
+    headers = {"x-api-key": key} if key else {}
+    source = "jupiter-swap-v1" if key else "jupiter-lite-v1"
+    raw_amount = int(round(usdc_amount * 10**USDC_DECIMALS))
+
+    quote = await get_json(
+        f"{base}/swap/v1/quote",
+        params={
+            "inputMint": USDC_MINT,
+            "outputMint": asset.mint,
+            "amount": str(raw_amount),
+            "slippageBps": str(int(slippage_bps)),
+        },
+        headers=headers,
+        source=source,
+    )
+    if not isinstance(quote, dict) or not quote.get("outAmount") or quote.get("error"):
+        raise UpstreamError(source, str((quote or {}).get("error") or "no route"))
+
+    norm = _normalise(quote, source, f"{base}/swap/v1/quote")
+    impact = norm["price_impact_pct"]
+    if impact is not None and impact > max_price_impact_pct:
+        # Risk guard: a thin pool can turn a "discount" into a large loss at size.
+        raise ValueError(
+            f"Price impact {impact:.2f}% exceeds the {max_price_impact_pct:.1f}% guard for {asset.ticker} at "
+            f"{usdc_amount:,.0f} USDC. Try a smaller size."
+        )
+
+    built = await post_json(
+        f"{base}/swap/v1/swap",
+        {
+            "quoteResponse": quote,
+            "userPublicKey": user_public_key,
+            "wrapAndUnwrapSol": True,
+            "dynamicComputeUnitLimit": True,
+            "prioritizationFeeLamports": {
+                "priorityLevelWithMaxLamports": {"maxLamports": MAX_PRIORITY_FEE_LAMPORTS, "priorityLevel": "high"}
+            },
+        },
+        headers=headers,
+        source=f"{source}-swap",
+    )
+    if not isinstance(built, dict) or not built.get("swapTransaction"):
+        raise UpstreamError(f"{source}-swap", str((built or {}).get("error") or "no transaction returned"))
+
+    decimals = await get_mint_decimals(asset.mint) or asset.default_decimals
+    out_ui = norm["out_amount"] / 10**decimals
+    min_ui = (norm["other_amount_threshold"] / 10**decimals) if norm["other_amount_threshold"] else None
+    prio = built.get("prioritizationFeeLamports")
+    return {
+        "asset": asset.ticker,
+        "input_mint": USDC_MINT,
+        "output_mint": asset.mint,
+        "user_public_key": user_public_key,
+        "usdc_in": usdc_amount,
+        "slippage_bps": slippage_bps,
+        "tokens_out": out_ui,
+        "min_tokens_out": min_ui,
+        "effective_price_usd": (usdc_amount / out_ui) if out_ui > 0 else None,
+        "price_impact_pct": norm["price_impact_pct"],
+        "route": norm["route"],
+        "price_impact_guard_pct": max_price_impact_pct,
+        "transaction": built["swapTransaction"],
+        "transaction_encoding": "base64 VersionedTransaction (unsigned)",
+        "last_valid_block_height": built.get("lastValidBlockHeight"),
+        "compute_unit_limit": built.get("computeUnitLimit"),
+        "priority_fee_lamports": prio,
+        "network_fee_sol": ((prio or 0) + BASE_FEE_LAMPORTS) / LAMPORTS_PER_SOL,
+        "simulation_error": built.get("simulationError"),
+        "source": source,
+        "network": "solana-mainnet",
+    }

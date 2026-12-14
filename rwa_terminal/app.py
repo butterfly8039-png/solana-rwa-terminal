@@ -8,12 +8,12 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import coingecko_rwa as cg
 from . import jupiter_quote as jup
-from . import arbitrage, history, mcp_server, predictor, spread_engine
+from . import alerts, arbitrage, history, mcp_server, predictor, solana_actions, spread_engine
 from .config import ASSETS, find_asset, get_settings
 from .http_utils import UpstreamError, close_client, post_json
 
@@ -148,6 +148,81 @@ async def spread_history(identifier: str, days: int = Query(7, ge=1, le=30)):
         return await history.spread_history(identifier, days)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/alerts")
+async def premium_alerts(
+    threshold_pct: float = Query(0.5, gt=0, le=50, description="Alert when |NAV spread| >= this"),
+    min_liquidity_usd: float = Query(0, ge=0, description="Ignore pools shallower than this"),
+    include_high_risk: bool = Query(True, description="Include WATCH alerts on thin / stale / unpriced rows"),
+):
+    try:
+        return await alerts.check_alerts(threshold_pct, min_liquidity_usd, include_high_risk)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+class SwapTxRequest(BaseModel):
+    asset: str = Field(..., min_length=2, max_length=44)
+    usdc: float = Field(..., gt=0, le=1_000_000)
+    user_public_key: str = Field(..., min_length=32, max_length=44)
+    slippage_bps: int = Field(50, ge=1, le=1000)
+
+
+@app.post("/api/swap-transaction")
+async def swap_transaction(body: SwapTxRequest):
+    """Unsigned Jupiter swap transaction for a connected wallet (keyless). The wallet signs and sends it."""
+    try:
+        return await jup.build_swap_transaction(body.asset, body.usdc, body.user_public_key, body.slippage_bps)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- Solana Actions (Blinks)
+
+ACTION_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0b0e14"/>
+<path d="M96 352 L192 256 L272 304 L416 160" fill="none" stroke="#f5a524" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M96 400 H416" stroke="#3a4152" stroke-width="12"/><text x="256" y="112" fill="#e6e8ee" font-family="monospace" font-size="56" text-anchor="middle">xSTOCK NAV</text></svg>"""
+
+
+@app.get("/icon.svg", include_in_schema=False)
+async def action_icon():
+    return Response(ACTION_ICON, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/actions.json", include_in_schema=False)
+async def actions_json():
+    return JSONResponse(solana_actions.ACTIONS_JSON, headers=solana_actions.ACTION_HEADERS)
+
+
+@app.options("/actions.json", include_in_schema=False)
+@app.options("/api/actions/buy/{identifier}", include_in_schema=False)
+async def actions_preflight(identifier: str | None = None):
+    return Response(status_code=204, headers=solana_actions.ACTION_HEADERS)
+
+
+@app.get("/api/actions/buy/{identifier}")
+async def action_get(identifier: str, request: Request):
+    try:
+        body = await solana_actions.get_action(identifier, request)
+    except ValueError as exc:
+        return JSONResponse({"message": str(exc)}, status_code=404, headers=solana_actions.ACTION_HEADERS)
+    return JSONResponse(body, headers=solana_actions.ACTION_HEADERS)
+
+
+@app.post("/api/actions/buy/{identifier}")
+async def action_post(identifier: str, request: Request, amount: float = Query(..., gt=0)):
+    try:
+        payload = await request.json()
+        account = payload.get("account") if isinstance(payload, dict) else None
+        if not isinstance(account, str):
+            raise ValueError("body must be {\"account\": \"<base58 public key>\"}")
+        body = await solana_actions.post_action(identifier, amount, account)
+    except ValueError as exc:
+        return JSONResponse({"message": str(exc)}, status_code=400, headers=solana_actions.ACTION_HEADERS)
+    except UpstreamError as exc:
+        return JSONResponse({"message": f"{exc.source}: {exc.message}"}, status_code=502, headers=solana_actions.ACTION_HEADERS)
+    return JSONResponse(body, headers=solana_actions.ACTION_HEADERS)
 
 
 class ExecuteRequest(BaseModel):

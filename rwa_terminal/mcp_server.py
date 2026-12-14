@@ -15,7 +15,8 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from . import arbitrage, history, predictor, spread_engine
+from . import alerts, arbitrage, history, predictor, spread_engine
+from . import jupiter_quote as jup
 from .config import ASSETS
 from .http_utils import UpstreamError
 
@@ -113,6 +114,46 @@ TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
+    {
+        "name": "get_premium_alerts",
+        "title": "Premium / discount alerts with risk flags",
+        "description": (
+            "Assets whose NAV spread vs CoinGecko is at or beyond threshold_pct (either direction), ranked by "
+            "severity. Every alert carries risk_level and risk_flags (THIN_LIQUIDITY, LOW_VOLUME, STALE_REFERENCE, "
+            "UNDERLYING_CLOSED, NO_REFERENCE). Severity WATCH means the spread is real on screen but not tradeable "
+            "as displayed. Poll it to alert a user."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "threshold_pct": {"type": "number", "exclusiveMinimum": 0, "maximum": 50, "default": 0.5},
+                "min_liquidity_usd": {"type": "number", "minimum": 0, "default": 0, "description": "Skip pools shallower than this."},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "build_swap_transaction",
+        "title": "Build an unsigned USDC -> tokenized asset swap",
+        "description": (
+            "Return an unsigned, base64 Solana VersionedTransaction (Jupiter Metis v1 route) that swaps USDC into "
+            "the asset for the given wallet. Nothing is signed or sent: hand it to the user's wallet to sign. "
+            "Includes tokens out, minimum out, price impact, priority fee and Jupiter's simulation result."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "asset": {"type": "string", "description": f"Ticker or mint. Supported: {_TICKERS}."},
+                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000},
+                "user_public_key": {"type": "string", "description": "Base58 Solana wallet address that will sign."},
+                "slippage_bps": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50},
+            },
+            "required": ["asset", "usdc_amount", "user_public_key"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
 ]
 
 
@@ -163,6 +204,18 @@ async def _call_tool(name: str, args: dict) -> dict:
             if not isinstance(args.get("asset"), str):
                 return _tool_result({"error": "asset is required"}, True)
             return _tool_result(await history.spread_history(args["asset"], int(args.get("days", 7))))
+        if name == "get_premium_alerts":
+            return _tool_result(
+                await alerts.check_alerts(float(args.get("threshold_pct", 0.5)), float(args.get("min_liquidity_usd", 0)))
+            )
+        if name == "build_swap_transaction":
+            if not isinstance(args.get("asset"), str) or not isinstance(args.get("user_public_key"), str):
+                return _tool_result({"error": "asset and user_public_key are required"}, True)
+            return _tool_result(
+                await jup.build_swap_transaction(
+                    args["asset"], float(args.get("usdc_amount")), args["user_public_key"], int(args.get("slippage_bps", 50))
+                )
+            )
     except (TypeError, ValueError) as exc:
         return _tool_result({"error": str(exc)}, True)
     raise KeyError(name)

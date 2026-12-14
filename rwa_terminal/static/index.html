@@ -128,6 +128,15 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
 .legend{display:flex;gap:16px;padding:0 12px 10px;font:11px var(--mono);color:var(--dim)}
 .legend i{display:inline-block;width:14px;height:10px;vertical-align:middle;margin-right:6px;border-radius:2px}
 .note{padding:8px 12px;color:var(--mute);font:11px var(--mono);border-top:1px solid var(--line)}
+.note b{color:var(--dim);font-weight:600}
+.rf{display:inline-block;font:700 9px var(--mono);letter-spacing:.04em;padding:2px 4px;border-radius:2px;margin:2px 0 0 4px;border:1px dashed var(--line2);color:var(--mute)}
+.rf.h{color:var(--amber);border-color:#6b4a10}
+.rfw{display:inline-block;max-width:96px;white-space:normal;vertical-align:middle;line-height:1.1}
+.rl{display:inline-block;width:7px;height:7px;border-radius:50%;margin-left:6px;vertical-align:middle}
+.rl-LOW{background:var(--green)} .rl-MEDIUM{background:var(--amber)} .rl-HIGH{background:var(--red)}
+.sev{display:inline-block;padding:2px 6px;border-radius:2px;font:700 10px var(--mono);border:1px solid}
+.sev-CRITICAL{color:var(--red);border-color:#6a2230;background:var(--red-d)} .sev-WARNING{color:var(--amber);border-color:#6b4a10;background:var(--amber-d)} .sev-WATCH{color:var(--mute);border-color:var(--line2)}
+.warnbox{margin-top:8px;padding:7px 9px;border:1px dashed #6b4a10;color:var(--amber);font:11px var(--mono);border-radius:2px}
 </style>
 </head>
 <body>
@@ -179,7 +188,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
           <th data-k="nav_spread_pct">NAV Spread</th>
           <th data-k="liquidity_usd">Pool Liquidity</th>
           <th data-k="volume_24h_usd">24h Vol</th>
-          <th class="l" data-k="trade_signal">Signal</th>
+          <th class="l" data-k="trade_signal">Signal · Risk</th>
           <th class="l" data-k="sources">Sources</th>
         </tr></thead>
         <tbody id="matrix-body"><tr><td class="l skeleton" colspan="10">Loading live CoinGecko &amp; GeckoTerminal data…</td></tr></tbody>
@@ -202,6 +211,19 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
     </div>
   </aside>
 
+  <section class="panel full" id="alerts-panel">
+    <div class="phead"><h2>Premium / Discount Alerts</h2><span class="sub">Fires when |NAV spread| crosses your threshold · every alert carries its risk flags</span>
+      <div class="right"><button class="btn" id="al-notify">ENABLE DESKTOP ALERTS</button></div></div>
+    <div class="ctrl">THRESHOLD <select id="al-thr"><option value="0.25">±0.25%</option><option value="0.5" selected>±0.50%</option><option value="1">±1.00%</option><option value="2">±2.00%</option></select>
+      MIN POOL DEPTH <select id="al-liq"><option value="0" selected>any</option><option value="50000">$50k</option><option value="250000">$250k</option><option value="1000000">$1M</option></select>
+      <span id="al-meta" class="muted"></span></div>
+    <div class="tablewrap"><table>
+      <thead><tr><th class="l">Severity</th><th class="l">Ticker</th><th class="l">Side</th><th>NAV spread</th><th>DEX</th><th>CoinGecko</th><th>Pool depth</th><th class="l">Risk</th><th class="l">First seen</th></tr></thead>
+      <tbody id="al-body"><tr><td class="l skeleton" colspan="9">Checking spreads…</td></tr></tbody>
+    </table></div>
+    <div class="note"><b>Severity:</b> CRITICAL = beyond 2× threshold · WARNING = beyond threshold · WATCH = beyond threshold but HIGH risk (thin pool, stale or missing price), so don't trade it as shown. Checked every 60 s while this tab is open. Agents and bots can poll <code>GET /api/alerts</code> or the <code>get_premium_alerts</code> MCP tool.</div>
+  </section>
+
   <section class="panel full" id="predictor-panel">
     <div class="phead"><h2>Next-Open Predictor</h2><span class="excl">EXCLUSIVE</span><span class="sub">24/7 Solana price discovery → forecast of the next Wall Street open</span><div class="right"><span class="sub" id="pred-state">—</span></div></div>
     <div class="kpis">
@@ -215,7 +237,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
       <thead><tr><th class="l">Ticker</th><th class="l">Underlying</th><th>Last close (CG)</th><th>On-chain now</th><th>Predicted open</th><th>Implied gap</th><th class="l">Confidence</th><th>Hit rate</th><th>MAE / naive</th><th>Sessions</th></tr></thead>
       <tbody id="pred-body"><tr><td class="l skeleton" colspan="10">Backtesting 30 days of hourly on-chain vs CoinGecko prices…</td></tr></tbody>
     </table></div>
-    <div class="note">Prediction = on-chain price before the bell, corrected by the model's own backtest bias. Actual = CoinGecko reference at 10:00 ET. Baseline = previous close (no gap).</div>
+    <div class="note"><b>Method:</b> prediction = on-chain close of the 08:00–09:00 ET hour, corrected by the model's own backtest bias · actual = CoinGecko reference at 10:00 ET · baseline = previous close (no gap) · walk-forward over the last 30 NYSE sessions.<br><b>Costs:</b> this is a forecast-accuracy test, not a trading P&amp;L, so no fees or slippage are applied. To trade a gap, check the Executable Arbitrage Edge below for costs at your size. Confidence is LOW when the model doesn't beat the baseline, has under 5 sessions or hits under 50%; HIGH also needs ≥$250k pool depth and ≥$25k traded since the close.</div>
   </section>
 
   <section class="panel full" id="arb-panel">
@@ -227,6 +249,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
       <thead><tr><th class="l">#</th><th class="l">Ticker</th><th class="l">Best direction</th><th>Fill price</th><th>Reference</th><th>Gross</th><th>Network</th><th>Hedge</th><th>Net edge</th><th>Est. P&amp;L</th><th class="l">Status</th></tr></thead>
       <tbody id="arb-body"><tr><td class="l skeleton" colspan="11">Quoting buy &amp; sell routes on Jupiter…</td></tr></tbody>
     </table></div>
+    <div class="note" id="arb-note"><b>Included:</b> Jupiter route fees and price impact (inside each quote's out amount) · Solana base fee + p75 priority fee × 300k CU · your hedge cost for the reference leg. <b>Not included:</b> borrow/financing, ATA rent for a first-time token account (~0.002 SOL), MEV and quote decay. A SELL leg needs inventory of the xStock. Positive edge while the US market is closed is marked UNHEDGED.</div>
   </section>
 
   <section class="panel full" id="history-panel">
@@ -242,6 +265,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
     <div class="chartwrap" id="hist-wrap"><svg id="hist-svg" role="img" aria-label="Hourly NAV spread chart"></svg><div class="tip" id="hist-tip"></div></div>
     <div class="legend"><span><i style="background:var(--amber);height:2px;vertical-align:middle"></i>NAV spread (DEX vs CoinGecko)</span><span><i style="background:rgba(125,135,153,.16)"></i>US market closed</span><span><i style="border-top:1px dashed var(--mute);height:0"></i>±signal band</span></div>
     <div class="note" id="hist-note">—</div>
+    <div class="note"><b>Method:</b> each point = GeckoTerminal hourly candle close of the top pool vs the CoinGecko hourly <code>market_chart</code> price at the same hour end (a reference point must be within 40 min, otherwise the hour is left unpriced). No trade costs: this shows the displayed spread, not an executable one.</div>
   </section>
 
   <section class="panel full" id="mcp-panel">
@@ -250,6 +274,9 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
       <div class="toolrow"><span><code>POST <span id="mcp-url">/mcp</span></code></span><span class="muted">Add to any MCP client as a remote HTTP server</span></div>
       <div class="toolrow"><span><code>get_tokenized_stock_spreads()</code></span><span class="muted">Full NAV spread matrix + market session</span></div>
       <div class="toolrow"><span><code>simulate_rwa_swap(output_mint, usdc_amount)</code></span><span class="muted">Jupiter route, impact, net spread after costs</span></div>
+      <div class="toolrow"><span><code>predict_market_open()</code> · <code>get_arbitrage_edges(usdc_amount)</code> · <code>get_spread_history(asset, days)</code></span><span class="muted">Exclusive analytics</span></div>
+      <div class="toolrow"><span><code>get_premium_alerts(threshold_pct)</code> · <code>build_swap_transaction(asset, usdc_amount, user_public_key)</code></span><span class="muted">Alerts with risk flags · unsigned swap for a wallet</span></div>
+      <div class="toolrow"><span>Solana Action (Blink): <code><span id="blink-url">/api/actions/buy/NVDAx</span></code></span><a class="muted" id="blink-link" href="#" target="_blank" rel="noopener">Open in dial.to ↗</a></div>
       <pre id="mcp-out">curl -s -X POST <span id="mcp-url2">/mcp</span> -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"simulate_rwa_swap","arguments":{"output_mint":"NVDAx","usdc_amount":2500}}}'</pre>
     </div>
@@ -317,6 +344,21 @@ function liqBar(v, max) {
   const w = Math.max(3, Math.round(36 * Math.log10(1 + v) / Math.log10(1 + max)));
   return `<span class="bar"><i style="left:0;width:${w}px;background:var(--blue)"></i></span>`;
 }
+const RISK_TEXT = {
+  THIN_LIQUIDITY: ["THIN", "Pool depth under $50k: the spread may not be tradeable at size", true],
+  LOW_VOLUME: ["LOW VOL", "Under $10k traded in 24h: the DEX price may be stale", false],
+  STALE_REFERENCE: ["STALE REF", "CoinGecko reference not updated for over 30 minutes", true],
+  UNDERLYING_CLOSED: ["CLOSED", "US market closed: no hedge available, spreads can widen", false],
+  NO_REFERENCE: ["NO REF", "No CoinGecko reference price", true],
+  NO_DEX_PRICE: ["NO DEX", "No on-chain price", true],
+};
+function riskChips(r) {
+  return (r.risk_flags || []).map((f) => {
+    const [label, tip, high] = RISK_TEXT[f] || [f, f, false];
+    const age = f === "STALE_REFERENCE" && r.reference_age_minutes != null ? " " + Math.round(r.reference_age_minutes) + "m" : "";
+    return `<span class="rf${high ? " h" : ""}" title="${esc(tip)}">${esc(label + age)}</span>`;
+  }).join("");
+}
 function renderMatrix() {
   const body = $("matrix-body");
   let rows = state.rows.filter((r) => state.cls === "ALL" || r.asset_class === state.cls);
@@ -343,8 +385,8 @@ function renderMatrix() {
       <td class="num ${spreadCls(r.nav_spread_pct)}" style="font-weight:700">${pct(r.nav_spread_pct)}</td>
       <td class="num">${compact(r.liquidity_usd)}${liqBar(r.liquidity_usd, maxLiq)}</td>
       <td class="num">${compact(r.volume_24h_usd)}</td>
-      <td class="l"><span class="badge b-${esc(r.trade_signal)}">${esc(r.trade_signal)}</span>${r.thin_liquidity && r.trade_signal !== "NO_DATA" ? ` <span class="thin" title="Pool depth under $50k: spread may not be tradeable at size">THIN</span>` : ""}</td>
-      <td class="l src">${cg ? `<a href="${cg}" target="_blank" rel="noopener">CoinGecko ↗</a>` : `<span class="muted" style="margin-right:8px">CoinGecko —</span>`}${gt ? `<a href="${gt}" target="_blank" rel="noopener" title="GeckoTerminal pool">Pool ↗</a>` : ""}</td>
+      <td class="l"><span class="badge b-${esc(r.trade_signal)}">${esc(r.trade_signal)}</span><span class="rl rl-${esc(r.risk_level || "LOW")}" title="Risk ${esc(r.risk_level || "")}"></span><span class="rfw">${riskChips(r)}</span></td>
+      <td class="l src">${cg ? `<a href="${cg}" target="_blank" rel="noopener" title="CoinGecko coin page">CG ↗</a>` : `<span class="muted" style="margin-right:8px">CG —</span>`}${gt ? `<a href="${gt}" target="_blank" rel="noopener" title="GeckoTerminal pool">Pool ↗</a>` : ""}</td>
     </tr>`;
   }).join("");
 }
@@ -416,12 +458,26 @@ async function runSim() {
       <div style="display:flex;gap:8px;margin-top:10px">
         ${safeUrl(r.jupiter_ui_url) ? `<a class="btn" style="flex:1;text-align:center" href="${safeUrl(r.jupiter_ui_url)}" target="_blank" rel="noopener">OPEN IN JUPITER ↗</a>` : ""}
         ${r.has_transaction && state.walletProvider ? `<button class="btn primary" style="flex:1" id="sim-exec">SIGN &amp; SWAP</button>` : ""}
+        ${!r.has_transaction && state.walletProvider ? `<button class="btn primary" style="flex:1" id="sim-sign">BUILD TX &amp; SIGN</button>` : ""}
       </div>
+      ${riskBox(r)}
+      <p class="muted" style="font:10.5px var(--mono);margin:8px 0 0">Costs in this number: Jupiter route fees + price impact, network fee (base + p75 priority). Not included: ~0.002 SOL rent if your wallet has no ${esc(r.asset)} token account yet.${state.walletProvider ? "" : " Connect Phantom or Solflare to sign this route."}</p>
       <p class="muted" style="font:10.5px var(--mono);margin:8px 0 0">${esc(r.market_session.status)}</p>`;
     const ex = $("sim-exec"); if (ex) ex.onclick = executeSwap;
+    const sg = $("sim-sign"); if (sg) sg.onclick = signKeyless;
   } catch (e) {
     out.innerHTML = `<p class="err">Simulation failed: ${esc(e.message)}</p>`;
   } finally { $("sim-run").disabled = false; }
+}
+
+function riskBox(r) {
+  const row = state.rows.find((x) => x.mint === r.output_mint);
+  const flags = (row && row.risk_flags) || [];
+  const big = r.price_impact_pct != null && r.price_impact_pct > 1;
+  if (!flags.length && !big) return "";
+  const parts = flags.map((f) => (RISK_TEXT[f] || [f, f])[1]);
+  if (big) parts.unshift(`Price impact ${r.price_impact_pct.toFixed(2)}% at this size${r.price_impact_pct > 3 ? ": signing is blocked above 3%" : ""}`);
+  return `<div class="warnbox">⚠ ${parts.map(esc).join("<br>⚠ ")}</div>`;
 }
 
 /* ---------------- wallets (optional) ---------------- */
@@ -457,6 +513,69 @@ async function executeSwap() {
   } catch (e) {
     $("sim-out").insertAdjacentHTML("beforeend", `<p class="err">Swap not sent: ${esc(e.message)}</p>`);
   } finally { btn.disabled = false; btn.textContent = "SIGN & SWAP"; }
+}
+
+async function signKeyless() {
+  const r = state.lastSim; if (!r || !state.walletProvider || !state.wallet) return;
+  const btn = $("sim-sign"); btn.disabled = true; btn.textContent = "BUILDING…";
+  try {
+    const res = await fetch("/api/swap-transaction", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({asset: r.output_mint, usdc: r.usdc_in, user_public_key: state.wallet, slippage_bps: r.slippage_bps})});
+    const t = await res.json();
+    if (!res.ok) throw new Error(t.detail || t.error || res.status);
+    if (t.simulation_error) throw new Error("Jupiter simulation failed: " + JSON.stringify(t.simulation_error));
+    $("sim-out").insertAdjacentHTML("beforeend", `<p class="muted" style="font:10.5px var(--mono)">Unsigned tx ready: ~${t.tokens_out.toFixed(6)} ${esc(t.asset)} (min ${(t.min_tokens_out || 0).toFixed(6)}), priority fee ${(t.priority_fee_lamports || 0).toLocaleString()} lamports, impact ${(t.price_impact_pct || 0).toFixed(3)}%. Review it in your wallet.</p>`);
+    btn.textContent = "AWAITING WALLET…";
+    const web3 = await import("https://esm.sh/@solana/web3.js@1.98.0");
+    const tx = web3.VersionedTransaction.deserialize(Uint8Array.from(atob(t.transaction), (c) => c.charCodeAt(0)));
+    const sent = await state.walletProvider.signAndSendTransaction(tx);
+    const sig = sent && (sent.signature || sent);
+    $("sim-out").insertAdjacentHTML("beforeend", `<p class="neg">Sent by your wallet: <a href="https://solscan.io/tx/${esc(String(sig))}" target="_blank" rel="noopener">${esc(String(sig).slice(0, 16))}… ↗</a></p>`);
+  } catch (e) {
+    $("sim-out").insertAdjacentHTML("beforeend", `<p class="err">Swap not sent: ${esc(e.message || e)}</p>`);
+  } finally { btn.disabled = false; btn.textContent = "BUILD TX & SIGN"; }
+}
+
+/* ---------------- alerts ---------------- */
+const alertsState = {seen: {}, notify: false};
+try { Object.assign(alertsState, JSON.parse(localStorage.getItem("rwa-alerts") || "{}"), {seen: {}}); } catch (e) {}
+function saveAlertPrefs() { localStorage.setItem("rwa-alerts", JSON.stringify({notify: alertsState.notify, thr: $("al-thr").value, liq: $("al-liq").value})); }
+function renderNotifyBtn() {
+  const b = $("al-notify");
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  b.textContent = perm === "unsupported" ? "NOTIFICATIONS UNSUPPORTED" : alertsState.notify && perm === "granted" ? "DESKTOP ALERTS ON" : "ENABLE DESKTOP ALERTS";
+  b.classList.toggle("primary", alertsState.notify && perm === "granted");
+}
+async function toggleNotify() {
+  if (!("Notification" in window)) return;
+  if (alertsState.notify) { alertsState.notify = false; }
+  else { alertsState.notify = (await Notification.requestPermission()) === "granted"; }
+  saveAlertPrefs(); renderNotifyBtn();
+}
+async function loadAlerts() {
+  try {
+    const res = await fetch(`/api/alerts?threshold_pct=${$("al-thr").value}&min_liquidity_usd=${$("al-liq").value}`); const a = await res.json();
+    if (!res.ok) throw new Error(a.detail || a.error || res.status);
+    const now = Date.now(), current = {};
+    for (const al of a.alerts) {
+      current[al.id] = alertsState.seen[al.id] || now;
+      if (!alertsState.seen[al.id] && alertsState.notify && al.severity !== "WATCH" && "Notification" in window && Notification.permission === "granted") {
+        new Notification(`${al.ticker} ${al.side} ${pct(al.nav_spread_pct)}`, {body: al.message, tag: al.id});
+      }
+    }
+    alertsState.seen = current;
+    $("al-meta").textContent = `${a.count} active · ${a.alerts.filter((x) => x.severity !== "WATCH").length} tradeable-risk`;
+    $("al-body").innerHTML = a.alerts.length ? a.alerts.map((al) => `<tr>
+      <td class="l"><span class="sev sev-${esc(al.severity)}">${esc(al.severity)}</span></td>
+      <td class="l"><span class="tkr">${esc(al.ticker)}</span></td>
+      <td class="l ${al.side === "DISCOUNT" ? "neg" : "pos"}">${esc(al.side)}</td>
+      <td class="num ${spreadCls(al.nav_spread_pct)}" style="font-weight:700">${pct(al.nav_spread_pct)}</td>
+      <td class="num">${usd(al.dex_price_usd)}</td><td class="num">${usd(al.reference_price_usd)}</td>
+      <td class="num">${compact(al.liquidity_usd)}</td>
+      <td class="l">${riskChips(al) || '<span class="muted">—</span>'}</td>
+      <td class="l muted">${esc(new Date(current[al.id]).toLocaleTimeString())}</td></tr>`).join("")
+      : `<tr><td class="l muted" colspan="9">No asset beyond ±${esc($("al-thr").value)}% right now.</td></tr>`;
+  } catch (e) { $("al-body").innerHTML = `<tr><td class="l err" colspan="9">Alerts unavailable: ${esc(e.message)}</td></tr>`; }
 }
 
 /* ---------------- next-open predictor ---------------- */
@@ -636,6 +755,13 @@ $("connect-solflare").addEventListener("click", () => connect("solflare"));
 $("mcp-list").addEventListener("click", () => mcp("tools/list", {}));
 $("mcp-call").addEventListener("click", () => mcp("tools/call", {name: "get_tokenized_stock_spreads", arguments: {}}));
 $("mcp-url").textContent = location.origin + "/mcp"; $("mcp-url2").textContent = location.origin + "/mcp";
+$("blink-url").textContent = location.origin + "/api/actions/buy/NVDAx";
+$("blink-link").href = "https://dial.to/?action=" + encodeURIComponent("solana-action:" + location.origin + "/api/actions/buy/NVDAx");
+if (alertsState.thr) $("al-thr").value = alertsState.thr; if (alertsState.liq) $("al-liq").value = alertsState.liq;
+renderNotifyBtn();
+$("al-notify").addEventListener("click", toggleNotify);
+$("al-thr").addEventListener("change", () => { alertsState.seen = {}; saveAlertPrefs(); loadAlerts(); });
+$("al-liq").addEventListener("change", () => { alertsState.seen = {}; saveAlertPrefs(); loadAlerts(); });
 
 setInterval(tickClock, 1000); tickClock();
 loadSession(); loadAssets().then(() => { if (state.selected) $("sim-asset").value = state.selected; });
@@ -649,6 +775,7 @@ $("hist-days").addEventListener("click", (e) => { const b = e.target.closest("bu
 window.addEventListener("resize", () => drawHistory());
 setInterval(loadPredictor, 300000);
 setInterval(loadMatrix, 60000); setInterval(loadFees, 20000);
+loadAlerts(); setInterval(loadAlerts, 60000);
 </script>
 </body>
 </html>

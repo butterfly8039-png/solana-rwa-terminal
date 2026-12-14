@@ -35,6 +35,10 @@ SIGNAL_NO_DATA = "NO_DATA"
 
 # Below this pool depth a spread is flagged: a few hundred dollars can move the price.
 THIN_LIQUIDITY_USD = 50_000.0
+LOW_VOLUME_USD = 10_000.0
+STALE_REFERENCE_MINUTES = 30.0
+# Assets whose underlying trades on a US exchange session (USDY's NAV accrues daily instead).
+SESSION_BOUND_CLASSES = frozenset({"Equity", "ETF", "Commodity"})
 
 # NYSE full-day closures (published NYSE holiday calendar).
 NYSE_HOLIDAYS: dict[date, str] = {
@@ -79,6 +83,41 @@ def classify_signal(spread_pct: float | None, threshold: float | None = None) ->
     if spread_pct >= t:
         return SIGNAL_PREMIUM
     return SIGNAL_FAIR
+
+
+def risk_flags(row: dict[str, Any], market_open: bool, now: datetime | None = None) -> dict[str, Any]:
+    """Visible risk next to every spread: liquidity, volume, staleness and session.
+
+    Returns ``{"risk_level": LOW|MEDIUM|HIGH, "risk_flags": [...], "reference_age_minutes": float|None}``.
+    HIGH means the displayed spread should not be traded on as shown.
+    """
+    now = now or datetime.now(timezone.utc)
+    flags: list[str] = []
+    high = False
+    if row.get("dex_price_usd") is None:
+        flags.append("NO_DEX_PRICE"); high = True
+    if row.get("reference_price_usd") is None:
+        flags.append("NO_REFERENCE"); high = True
+    liq = row.get("liquidity_usd")
+    if liq is None or liq < THIN_LIQUIDITY_USD:
+        flags.append("THIN_LIQUIDITY"); high = True
+    vol = row.get("volume_24h_usd")
+    if vol is not None and vol < LOW_VOLUME_USD:
+        flags.append("LOW_VOLUME")
+    age = None
+    updated = row.get("reference_last_updated")
+    if updated:
+        try:
+            ts = datetime.fromisoformat(str(updated).replace("Z", "+00:00"))
+            age = max(0.0, (now - ts).total_seconds() / 60.0)
+        except ValueError:
+            age = None
+    if age is not None and age > STALE_REFERENCE_MINUTES:
+        flags.append("STALE_REFERENCE"); high = True
+    if not market_open and row.get("asset_class") in SESSION_BOUND_CLASSES:
+        flags.append("UNDERLYING_CLOSED")
+    level = "HIGH" if high else ("MEDIUM" if flags else "LOW")
+    return {"risk_level": level, "risk_flags": flags, "reference_age_minutes": round(age, 1) if age is not None else None}
 
 
 def is_trading_day(d: date) -> bool:
@@ -244,6 +283,10 @@ async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
             }
         )
 
+    session = market_session_status(now)
+    for r in rows:
+        r.update(risk_flags(r, session["is_open"], now))
+
     priced = [r for r in rows if r["nav_spread_pct"] is not None]
     summary = {
         "assets": len(rows),
@@ -257,7 +300,12 @@ async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
     }
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "market_session": market_session_status(now),
+        "market_session": session,
+        "risk_thresholds": {
+            "thin_liquidity_usd": THIN_LIQUIDITY_USD,
+            "low_volume_24h_usd": LOW_VOLUME_USD,
+            "stale_reference_minutes": STALE_REFERENCE_MINUTES,
+        },
         "data_mode": {"coingecko": cg.access_mode(), "onchain": onchain.get("mode")},
         "signal_threshold_pct": get_settings().signal_threshold_pct,
         "summary": summary,
