@@ -96,6 +96,8 @@ async def fetch_category_markets(category: str) -> list[dict]:
         "per_page": 250,
         "page": 1,
         "price_change_percentage": "24h",
+        # full precision: CoinGecko otherwise rounds to 2 dp, a 0.4% error on a $1.15 asset like USDY
+        "precision": "full",
     }
     data, _ = await _rest("/coins/markets", params)
     return data if isinstance(data, list) else []
@@ -142,7 +144,8 @@ async def fetch_simple_prices(coin_ids: Iterable[str]) -> dict[str, dict]:
     async def _load() -> dict[str, dict]:
         data, _ = await _rest(
             "/simple/price",
-            {"ids": ",".join(ids), "vs_currencies": "usd", "include_24hr_change": "true", "include_last_updated_at": "true"},
+            {"ids": ",".join(ids), "vs_currencies": "usd", "include_24hr_change": "true",
+             "include_last_updated_at": "true", "precision": "full"},
         )
         return data if isinstance(data, dict) else {}
 

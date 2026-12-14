@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import coingecko_rwa as cg
 from . import jupiter_quote as jup
-from . import mcp_server, spread_engine
+from . import arbitrage, history, mcp_server, predictor, spread_engine
 from .config import ASSETS, find_asset, get_settings
 from .http_utils import UpstreamError, close_client, post_json
 
@@ -122,6 +122,32 @@ async def simulate(
         return await spread_engine.simulate_swap(asset, usdc, slippage_bps, taker)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/predictor")
+async def next_open_predictor():
+    """Next-open forecast per asset from 24/7 on-chain trading, with a 30-day walk-forward backtest."""
+    return await predictor.predict_open()
+
+
+@app.get("/api/arbitrage")
+async def arbitrage_edges(
+    usdc: float = Query(2500, gt=0, le=1_000_000, description="Notional per trade in USDC"),
+    hedge_cost_bps: float = Query(10, ge=0, le=500, description="Cost of the offsetting leg at the reference venue"),
+    slippage_bps: int = Query(50, ge=1, le=1000),
+):
+    try:
+        return await arbitrage.scan_edges(usdc, hedge_cost_bps, slippage_bps)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/history/{identifier}")
+async def spread_history(identifier: str, days: int = Query(7, ge=1, le=30)):
+    try:
+        return await history.spread_history(identifier, days)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 class ExecuteRequest(BaseModel):

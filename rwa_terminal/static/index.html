@@ -114,6 +114,20 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
 .skeleton{color:var(--mute)}
 .full{grid-column:1/-1}
 .disclaimer{padding:0 18px 24px;color:var(--mute);font:11px var(--mono)}
+.excl{font:700 9px var(--mono);letter-spacing:.12em;color:#111;background:var(--violet);padding:2px 6px;border-radius:2px}
+.ctrl{display:flex;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap;font:11px var(--mono);color:var(--dim)}
+.ctrl select{background:#0a0e14;border:1px solid var(--line2);border-radius:3px;padding:4px 8px;font:600 11px var(--mono)}
+.conf{display:inline-block;padding:2px 6px;border-radius:2px;font:700 10px var(--mono);border:1px solid}
+.c-HIGH{color:var(--green);border-color:#1d5c3b;background:var(--green-d)} .c-MEDIUM{color:var(--amber);border-color:#6b4a10;background:var(--amber-d)} .c-LOW{color:var(--mute);border-color:var(--line2)}
+.s-ACTIONABLE{color:var(--green);background:var(--green-d);border-color:#1d5c3b}
+.s-ACTIONABLE_UNHEDGED_HOURS{color:var(--amber);background:var(--amber-d);border-color:#6b4a10}
+.s-NO_EDGE,.s-NO_ROUTE,.s-NO_REFERENCE,.s-ERROR{color:var(--mute);background:#12161d;border-color:var(--line2)}
+.chartwrap{position:relative;padding:8px 12px 4px}
+.chartwrap svg{display:block;width:100%;height:300px}
+.chartwrap .tip{position:absolute;pointer-events:none;background:#0a0e14;border:1px solid var(--line2);border-radius:3px;padding:7px 9px;font:11px/1.5 var(--mono);display:none;white-space:nowrap;z-index:2}
+.legend{display:flex;gap:16px;padding:0 12px 10px;font:11px var(--mono);color:var(--dim)}
+.legend i{display:inline-block;width:14px;height:10px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.note{padding:8px 12px;color:var(--mute);font:11px var(--mono);border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -187,6 +201,48 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
       <div class="out" id="sim-out"><p class="muted" style="font:11px var(--mono)">Select an asset (or click a matrix row) and fetch a route. Quotes are read-only unless you connect a wallet and confirm in it.</p></div>
     </div>
   </aside>
+
+  <section class="panel full" id="predictor-panel">
+    <div class="phead"><h2>Next-Open Predictor</h2><span class="excl">EXCLUSIVE</span><span class="sub">24/7 Solana price discovery → forecast of the next Wall Street open</span><div class="right"><span class="sub" id="pred-state">—</span></div></div>
+    <div class="kpis">
+      <div class="kpi"><label>Backtested sessions</label><b class="num" id="p-n">—</b></div>
+      <div class="kpi"><label>Direction hit rate</label><b class="num" id="p-hit">—</b></div>
+      <div class="kpi"><label>Model MAE</label><b class="num" id="p-mae">—</b></div>
+      <div class="kpi"><label>No-gap baseline MAE</label><b class="num" id="p-naive">—</b></div>
+      <div class="kpi"><label>Error reduction</label><b class="num" id="p-imp">—</b></div>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th class="l">Ticker</th><th class="l">Underlying</th><th>Last close (CG)</th><th>On-chain now</th><th>Predicted open</th><th>Implied gap</th><th class="l">Confidence</th><th>Hit rate</th><th>MAE / naive</th><th>Sessions</th></tr></thead>
+      <tbody id="pred-body"><tr><td class="l skeleton" colspan="10">Backtesting 30 days of hourly on-chain vs CoinGecko prices…</td></tr></tbody>
+    </table></div>
+    <div class="note">Prediction = on-chain price before the bell, corrected by the model's own backtest bias. Actual = CoinGecko reference at 10:00 ET. Baseline = previous close (no gap).</div>
+  </section>
+
+  <section class="panel full" id="arb-panel">
+    <div class="phead"><h2>Executable Arbitrage Edge</h2><span class="excl">EXCLUSIVE</span><span class="sub">NAV spread after Jupiter slippage, pool fees, priority fee &amp; hedge cost</span></div>
+    <div class="ctrl">SIZE <div class="chips" id="arb-sizes" style="margin:0"><button>500</button><button class="on">2,500</button><button>10,000</button><button>50,000</button></div>
+      HEDGE COST <select id="arb-hedge"><option value="0">0 bps</option><option value="5">5 bps</option><option value="10" selected>10 bps</option><option value="25">25 bps</option></select>
+      <button class="btn primary" id="arb-run">SCAN LIVE ROUTES</button><span id="arb-meta"></span></div>
+    <div class="tablewrap"><table>
+      <thead><tr><th class="l">#</th><th class="l">Ticker</th><th class="l">Best direction</th><th>Fill price</th><th>Reference</th><th>Gross</th><th>Network</th><th>Hedge</th><th>Net edge</th><th>Est. P&amp;L</th><th class="l">Status</th></tr></thead>
+      <tbody id="arb-body"><tr><td class="l skeleton" colspan="11">Quoting buy &amp; sell routes on Jupiter…</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel full" id="history-panel">
+    <div class="phead"><h2>Spread History</h2><span class="excl">EXCLUSIVE</span><span class="sub">Hourly NAV spread, shaded when the US market is closed</span>
+      <div class="right"><select id="hist-asset" class="btn"></select><div class="seg" id="hist-days"><button data-d="3">3D</button><button class="on" data-d="7">7D</button><button data-d="14">14D</button><button data-d="30">30D</button></div></div></div>
+    <div class="kpis">
+      <div class="kpi"><label>Avg |spread| · market open</label><b class="num" id="h-open">—</b></div>
+      <div class="kpi"><label>Avg |spread| · closed</label><b class="num" id="h-closed">—</b></div>
+      <div class="kpi"><label>Closed-hours widening</label><b class="num" id="h-x">—</b></div>
+      <div class="kpi"><label>Hours outside ±band (closed / open)</label><b class="num" id="h-out">—</b></div>
+      <div class="kpi"><label>Widest hour</label><b class="num" id="h-wide">—</b></div>
+    </div>
+    <div class="chartwrap" id="hist-wrap"><svg id="hist-svg" role="img" aria-label="Hourly NAV spread chart"></svg><div class="tip" id="hist-tip"></div></div>
+    <div class="legend"><span><i style="background:var(--amber);height:2px;vertical-align:middle"></i>NAV spread (DEX vs CoinGecko)</span><span><i style="background:rgba(125,135,153,.16)"></i>US market closed</span><span><i style="border-top:1px dashed var(--mute);height:0"></i>±signal band</span></div>
+    <div class="note" id="hist-note">—</div>
+  </section>
 
   <section class="panel full" id="mcp-panel">
     <div class="phead"><h2>Remote MCP Endpoint</h2><span class="sub">Streamable HTTP · stateless · JSON-RPC 2.0</span><div class="right"><button class="btn" id="mcp-list">tools/list</button><button class="btn" id="mcp-call">CALL get_tokenized_stock_spreads</button></div></div>
@@ -315,7 +371,9 @@ async function loadMatrix() {
 }
 
 /* ---------------- simulator ---------------- */
-async function loadAssets() {
+let assetsPromise = null;
+function loadAssets() { return assetsPromise || (assetsPromise = fetchAssets()); }
+async function fetchAssets() {
   const {assets} = await (await fetch("/api/assets")).json();
   $("sim-asset").innerHTML = assets.map((a) => `<option value="${esc(a.mint)}">${esc(a.ticker)} · ${esc(a.underlying)}</option>`).join("");
 }
@@ -401,6 +459,140 @@ async function executeSwap() {
   } finally { btn.disabled = false; btn.textContent = "SIGN & SWAP"; }
 }
 
+/* ---------------- next-open predictor ---------------- */
+const etFmt = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false});
+async function loadPredictor() {
+  try {
+    const res = await fetch("/api/predictor"); const p = await res.json();
+    if (!res.ok) throw new Error(p.error || res.status);
+    const a = p.aggregate_backtest || {};
+    $("p-n").textContent = a.sessions ?? "—";
+    $("p-hit").textContent = a.direction_hit_rate == null ? "—" : Math.round(a.direction_hit_rate * 100) + "%";
+    $("p-mae").textContent = a.mae_pct == null ? "—" : a.mae_pct.toFixed(2) + "%";
+    $("p-naive").textContent = a.naive_mae_pct == null ? "—" : a.naive_mae_pct.toFixed(2) + "%";
+    $("p-imp").textContent = a.improvement_vs_naive_pct == null ? "—" : Math.abs(a.improvement_vs_naive_pct).toFixed(0) + "% " + (a.improvement_vs_naive_pct > 0 ? "lower" : "higher");
+    $("p-imp").className = "num " + ((a.improvement_vs_naive_pct || 0) > 0 ? "neg" : "pos");
+    const live = p.market_session.is_open;
+    $("pred-state").textContent = live ? "SESSION LIVE · showing today's realised call" : "FORECASTING · next open " + etFmt.format(new Date(p.market_session.next_change_et)) + " ET";
+    $("pred-body").innerHTML = p.assets.map((r) => {
+      if (!r.ok) return `<tr><td class="l"><span class="tkr">${esc(r.ticker)}</span></td><td class="l und">${esc(r.underlying)}</td><td class="l muted" colspan="8">${esc(r.error)}</td></tr>`;
+      const b = r.backtest || {};
+      const pred = live ? r.todays_prediction : r.predicted_open;
+      const gap = live ? (r.todays_prediction && r.last_close ? (r.todays_prediction / r.last_close - 1) * 100 : null) : r.implied_gap_pct;
+      const conf = live ? (r.todays_error_pct == null ? "PENDING" : "ERR " + pct(r.todays_error_pct)) : r.confidence;
+      return `<tr>
+        <td class="l"><span class="tkr">${esc(r.ticker)}</span><span class="cls">${esc(r.asset_class.toUpperCase())}</span></td>
+        <td class="l und">${esc(r.underlying)}</td>
+        <td class="num">${usd(r.last_close)}</td><td class="num">${usd(r.onchain_now)}</td>
+        <td class="num" style="font-weight:700">${usd(pred)}</td>
+        <td class="num ${gap == null ? "" : gap >= 0 ? "chg-up" : "chg-dn"}" style="font-weight:700">${pct(gap)}</td>
+        <td class="l"><span class="conf c-${esc(conf)}">${esc(conf)}</span></td>
+        <td class="num">${b.direction_hit_rate == null ? "—" : Math.round(b.direction_hit_rate * 100) + "%"}</td>
+        <td class="num">${b.mae_pct == null ? "—" : b.mae_pct.toFixed(2) + "% / " + b.naive_mae_pct.toFixed(2) + "%"}</td>
+        <td class="num">${b.sessions ?? 0}</td></tr>`;
+    }).join("");
+  } catch (e) { $("pred-body").innerHTML = `<tr><td class="l err" colspan="10">Predictor unavailable: ${esc(e.message)}</td></tr>`; }
+}
+
+/* ---------------- arbitrage edge ---------------- */
+const bps = (v) => v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(1) + " bps";
+async function loadArb() {
+  const size = Number(document.querySelector("#arb-sizes button.on").textContent.replace(/,/g, ""));
+  const hedge = $("arb-hedge").value;
+  $("arb-run").disabled = true; $("arb-meta").textContent = "quoting " + (2 * 10) + " routes…";
+  try {
+    const res = await fetch(`/api/arbitrage?usdc=${size}&hedge_cost_bps=${hedge}`); const a = await res.json();
+    if (!res.ok) throw new Error(a.detail || a.error || res.status);
+    $("arb-meta").textContent = `${a.actionable} actionable at $${size.toLocaleString()} · network ${a.network_fee_bps.toFixed(2)} bps`;
+    $("arb-body").innerHTML = a.opportunities.map((r) => {
+      if (!r.ok) return `<tr><td class="l num">${r.rank}</td><td class="l"><span class="tkr">${esc(r.ticker)}</span></td><td class="l muted" colspan="8">${esc(r.error || "")}</td><td class="l"><span class="badge s-${esc(r.status)}">${esc(r.status)}</span></td></tr>`;
+      const leg = r.legs[r.direction];
+      return `<tr>
+        <td class="l num">${r.rank}</td>
+        <td class="l"><span class="tkr">${esc(r.ticker)}</span></td>
+        <td class="l num ${r.direction === "BUY_ONCHAIN" ? "neg" : "pos"}">${r.direction === "BUY_ONCHAIN" ? "BUY ON-CHAIN" : "SELL ON-CHAIN"}</td>
+        <td class="num">${usd(leg.effective_price_usd)}</td><td class="num">${usd(r.reference_price_usd)}</td>
+        <td class="num">${bps(leg.gross_edge_bps)}</td><td class="num muted">−${leg.network_fee_bps.toFixed(2)}</td><td class="num muted">−${Number(leg.hedge_cost_bps).toFixed(1)}</td>
+        <td class="num ${r.net_edge_bps > 0 ? "neg" : "flat"}" style="font-weight:700">${bps(r.net_edge_bps)}</td>
+        <td class="num ${r.net_profit_usd > 0 ? "neg" : "muted"}">${r.net_profit_usd > 0 ? "+" : ""}${usd(r.net_profit_usd, 2)}</td>
+        <td class="l"><span class="badge s-${esc(r.status)}">${esc(r.status.replace(/_/g, " "))}</span></td></tr>`;
+    }).join("");
+  } catch (e) { $("arb-body").innerHTML = `<tr><td class="l err" colspan="11">Scan failed: ${esc(e.message)}</td></tr>`; $("arb-meta").textContent = ""; }
+  finally { $("arb-run").disabled = false; }
+}
+
+/* ---------------- spread history chart ---------------- */
+const hist = {asset: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", days: 7, data: null};
+const dayFmt = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", weekday: "short", month: "numeric", day: "numeric"});
+async function loadHistory() {
+  $("hist-note").textContent = "Loading hourly GeckoTerminal OHLCV and CoinGecko market_chart…";
+  try {
+    const res = await fetch(`/api/history/${encodeURIComponent(hist.asset)}?days=${hist.days}`); const h = await res.json();
+    if (!res.ok) throw new Error(h.detail || h.error || res.status);
+    hist.data = h; const st = h.stats;
+    const f = (v) => v == null ? "—" : v.toFixed(2) + "%";
+    $("h-open").textContent = f(st.avg_abs_spread_open_pct); $("h-closed").textContent = f(st.avg_abs_spread_closed_pct);
+    $("h-x").textContent = st.closed_widening_x == null ? "—" : st.closed_widening_x.toFixed(2) + "×";
+    $("h-x").className = "num " + ((st.closed_widening_x || 0) > 1 ? "pos" : "");
+    const sh = (v) => v == null ? "—" : Math.round(v * 100) + "%";
+    $("h-out").textContent = sh(st.share_outside_band_closed) + " / " + sh(st.share_outside_band_open);
+    $("h-wide").textContent = st.widest_spread_pct == null ? "—" : pct(st.widest_spread_pct);
+    $("hist-note").textContent = `${h.asset} · ${st.hours_priced}/${st.hours} hours priced · reference: ${h.reference_source} · pool ${h.pool.slice(0, 6)}…`;
+    drawHistory();
+  } catch (e) { $("hist-note").innerHTML = `<span class="err">History unavailable: ${esc(e.message)}</span>`; $("hist-svg").innerHTML = ""; }
+}
+function drawHistory() {
+  const h = hist.data; if (!h) return;
+  const svg = $("hist-svg"); const W = svg.clientWidth || 1200, H = 300, L = 54, R = 14, T = 12, B = 26;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const pts = h.points.filter((p) => p.spread_pct != null);
+  if (pts.length < 2) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" fill="#7d8799" text-anchor="middle" font-family="monospace" font-size="12">Not enough priced hours</text>`; return; }
+  const t0 = h.points[0].t - 3600, t1 = h.points[h.points.length - 1].t;
+  const thr = state.threshold || 0.5;
+  let lo = Math.min(-thr * 1.6, ...pts.map((p) => p.spread_pct)), hi = Math.max(thr * 1.6, ...pts.map((p) => p.spread_pct));
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - R), y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = "";
+  // closed-market shading: merge consecutive closed hours
+  let start = null;
+  h.points.forEach((p, i) => {
+    if (!p.market_open && start == null) start = p.t - 3600;
+    const last = i === h.points.length - 1;
+    if (start != null && (p.market_open || last)) { const end = p.market_open ? p.t - 3600 : p.t; g += `<rect x="${x(start)}" y="${T}" width="${Math.max(0, x(end) - x(start))}" height="${H - T - B}" fill="rgba(125,135,153,.10)"/>`; start = null; }
+  });
+  // y grid & labels
+  const step = (hi - lo) > 6 ? 2 : (hi - lo) > 3 ? 1 : 0.5;
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${Math.abs(v) < 1e-9 ? "#3a4456" : "#161d28"}" stroke-width="1"/>`;
+    g += `<text x="${L - 8}" y="${y(v) + 4}" fill="#7d8799" font-size="10.5" text-anchor="end" font-family="JetBrains Mono,monospace">${v > 0 ? "+" : ""}${v.toFixed(step < 1 ? 1 : 0)}%</text>`;
+  }
+  [thr, -thr].forEach((v) => { g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#4c5566" stroke-dasharray="4 4" stroke-width="1"/>`; });
+  // x day labels at ET midnight
+  const seen = new Set();
+  h.points.forEach((p) => { const d = dayFmt.format(new Date(p.t * 1000)); const hr = Number(new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", hour: "numeric", hour12: false}).format(new Date(p.t * 1000))); if (!seen.has(d) && (hr === 0 || hr === 24)) { seen.add(d); g += `<line x1="${x(p.t)}" x2="${x(p.t)}" y1="${H - B}" y2="${H - B + 4}" stroke="#4c5566"/><text x="${x(p.t) + 4}" y="${H - 8}" fill="#7d8799" font-size="10.5" font-family="JetBrains Mono,monospace">${d}</text>`; } });
+  // spread line (break on gaps)
+  let d = "", prev = null;
+  pts.forEach((p) => { d += (prev && p.t - prev.t <= 7200 ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.spread_pct).toFixed(1); prev = p; });
+  g += `<path d="${d}" fill="none" stroke="#f5a524" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  g += `<line id="hx" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#7d8799" stroke-width="1" visibility="hidden"/><circle id="hd" r="4.5" fill="#f5a524" stroke="#0d1117" stroke-width="2" visibility="hidden"/>`;
+  g += `<rect id="hov" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  svg.innerHTML = g;
+  const tip = $("hist-tip"), wrap = $("hist-wrap");
+  const tFmt = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false});
+  $("hov").addEventListener("mousemove", (ev) => {
+    const r = svg.getBoundingClientRect(); const mx = (ev.clientX - r.left) * (W / r.width);
+    const tt = t0 + (mx - L) / (W - L - R) * (t1 - t0);
+    let best = pts[0]; for (const p of pts) if (Math.abs(p.t - tt) < Math.abs(best.t - tt)) best = p;
+    const px = x(best.t), py = y(best.spread_pct);
+    $("hx").setAttribute("x1", px); $("hx").setAttribute("x2", px); $("hx").setAttribute("visibility", "visible");
+    $("hd").setAttribute("cx", px); $("hd").setAttribute("cy", py); $("hd").setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${esc(tFmt.format(new Date(best.t * 1000)))} ET</b><br>Spread <b class="${spreadCls(best.spread_pct)}">${pct(best.spread_pct)}</b><br>DEX ${usd(best.dex)} · CG ${usd(best.ref)}<br><span class="muted">${best.market_open ? "US market open" : "US market closed"}</span>`;
+    tip.style.display = "block";
+    const left = px * (r.width / W) + 24; tip.style.left = Math.min(left, r.width - 210) + "px"; tip.style.top = "20px";
+  });
+  $("hov").addEventListener("mouseleave", () => { tip.style.display = "none"; $("hx").setAttribute("visibility", "hidden"); $("hd").setAttribute("visibility", "hidden"); });
+}
+
 /* ---------------- MCP demo ---------------- */
 async function mcp(method, params) {
   $("mcp-out").textContent = "POST /mcp " + method + " …";
@@ -447,7 +639,15 @@ $("mcp-url").textContent = location.origin + "/mcp"; $("mcp-url2").textContent =
 
 setInterval(tickClock, 1000); tickClock();
 loadSession(); loadAssets().then(() => { if (state.selected) $("sim-asset").value = state.selected; });
-loadMatrix(); loadFees();
+loadMatrix(); loadFees(); loadPredictor(); loadArb();
+loadAssets().then(() => { $("hist-asset").innerHTML = $("sim-asset").innerHTML; $("hist-asset").value = hist.asset; loadHistory(); });
+$("arb-run").addEventListener("click", loadArb);
+$("arb-sizes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; document.querySelectorAll("#arb-sizes button").forEach((x) => x.classList.toggle("on", x === b)); loadArb(); });
+$("arb-hedge").addEventListener("change", loadArb);
+$("hist-asset").addEventListener("change", () => { hist.asset = $("hist-asset").value; loadHistory(); });
+$("hist-days").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; hist.days = Number(b.dataset.d); document.querySelectorAll("#hist-days button").forEach((x) => x.classList.toggle("on", x === b)); loadHistory(); });
+window.addEventListener("resize", () => drawHistory());
+setInterval(loadPredictor, 300000);
 setInterval(loadMatrix, 60000); setInterval(loadFees, 20000);
 </script>
 </body>

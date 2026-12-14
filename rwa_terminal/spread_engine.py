@@ -81,6 +81,31 @@ def classify_signal(spread_pct: float | None, threshold: float | None = None) ->
     return SIGNAL_FAIR
 
 
+def is_trading_day(d: date) -> bool:
+    return d.weekday() < 5 and d not in NYSE_HOLIDAYS
+
+
+def session_bounds(d: date) -> tuple[datetime, datetime] | None:
+    """Regular-session (open, close) in ET for a trading day, else None."""
+    if not is_trading_day(d):
+        return None
+    close_t = EARLY_CLOSE if d in NYSE_EARLY_CLOSES else MARKET_CLOSE
+    return datetime.combine(d, MARKET_OPEN, tzinfo=ET), datetime.combine(d, close_t, tzinfo=ET)
+
+
+def previous_trading_day(d: date) -> date:
+    d -= timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def is_market_open_at(ts: datetime) -> bool:
+    et = ts.astimezone(ET)
+    b = session_bounds(et.date())
+    return bool(b and b[0] <= et < b[1])
+
+
 def _next_session_open(now_et: datetime) -> datetime:
     day = now_et.date()
     if now_et.time() >= MARKET_OPEN:

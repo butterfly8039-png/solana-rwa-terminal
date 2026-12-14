@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from . import spread_engine
+from . import arbitrage, history, predictor, spread_engine
 from .config import ASSETS
 from .http_utils import UpstreamError
 
@@ -63,6 +63,56 @@ TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
+    {
+        "name": "predict_market_open",
+        "title": "Next US open predictor (weekend / overnight gap)",
+        "description": (
+            "While NYSE/NASDAQ are closed, forecast each underlying's next opening price from 24/7 Solana "
+            "on-chain xStock trading: last close (CoinGecko), live on-chain price, bias-corrected predicted open, "
+            "implied gap %, confidence, and a 30-day walk-forward backtest (direction hit rate, MAE vs a "
+            "no-gap baseline). During market hours returns today's realised prediction vs actual."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "get_arbitrage_edges",
+        "title": "Executable arbitrage edge ranking",
+        "description": (
+            "Rank tokenized stocks/RWAs by the NAV spread that survives execution: live Jupiter buy and sell "
+            "quotes at the given USDC size (pool fees and price impact included), minus Solana network fee and "
+            "a hedge cost for the reference leg. Returns best direction, net edge in bps, USD profit and status "
+            "(ACTIONABLE / ACTIONABLE_UNHEDGED_HOURS / NO_EDGE)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000, "default": 2500},
+                "hedge_cost_bps": {"type": "number", "minimum": 0, "maximum": 500, "default": 10},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "get_spread_history",
+        "title": "Hourly NAV spread history by market session",
+        "description": (
+            "Hourly NAV spread of one asset (GeckoTerminal pool close vs CoinGecko reference) over 1-30 days, "
+            "each hour tagged open/closed by the NYSE calendar, with stats on how much spreads widen when "
+            "the US market is closed."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "asset": {"type": "string", "description": f"Ticker or mint. Supported: {_TICKERS}."},
+                "days": {"type": "integer", "minimum": 1, "maximum": 30, "default": 7},
+            },
+            "required": ["asset"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
 ]
 
 
@@ -103,6 +153,18 @@ async def _call_tool(name: str, args: dict) -> dict:
             return _tool_result({"error": str(exc)}, True)
         sim.pop("transaction", None)
         return _tool_result(sim, not sim.get("quote_ok", False))
+    try:
+        if name == "predict_market_open":
+            return _tool_result(await predictor.predict_open())
+        if name == "get_arbitrage_edges":
+            res = await arbitrage.scan_edges(float(args.get("usdc_amount", 2500)), float(args.get("hedge_cost_bps", 10)))
+            return _tool_result(res)
+        if name == "get_spread_history":
+            if not isinstance(args.get("asset"), str):
+                return _tool_result({"error": "asset is required"}, True)
+            return _tool_result(await history.spread_history(args["asset"], int(args.get("days", 7))))
+    except (TypeError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, True)
     raise KeyError(name)
 
 

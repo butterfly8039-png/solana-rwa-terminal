@@ -60,7 +60,8 @@ def test_mcp_initialize_list_and_errors():
     assert r.status_code == 200 and r.json()["result"]["protocolVersion"] == "2025-06-18"
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     tools = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).json()["result"]["tools"]
-    assert {t["name"] for t in tools} == {"get_tokenized_stock_spreads", "simulate_rwa_swap"}
+    assert {t["name"] for t in tools} == {
+        "get_tokenized_stock_spreads", "simulate_rwa_swap", "predict_market_open", "get_arbitrage_edges", "get_spread_history"}
     bad = client.post("/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                     "params": {"name": "simulate_rwa_swap", "arguments": {"output_mint": "FAKE", "usdc_amount": 10}}}).json()
     assert bad["result"]["isError"] is True

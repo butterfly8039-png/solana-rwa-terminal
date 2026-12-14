@@ -16,7 +16,36 @@ An institutional dark-mode terminal that shows Solana traders where tokenized st
 | **Solana priority fee banner** | `getRecentPrioritizationFees` percentiles (median / p75 / p90, µ-lamports per CU), estimated cost of a 300k-CU swap in SOL and USD, and a congestion level. |
 | **Tokenized Stocks & RWA Spread Matrix** | Ticker, underlying asset, Solana DEX price, CoinGecko reference price, 24h change, **NAV spread %**, pool liquidity, 24h volume, trade signal badge, and clickable `CoinGecko ↗` / GeckoTerminal pool links on every row. Sortable, filterable by asset class. Pools under $50k depth are flagged `THIN`. |
 | **Jupiter swap & slippage simulator** | Pick an asset and a USDC size (`$500`, `$2,500`, …). It returns a live Jupiter route quote, tokens out, minimum out at your slippage, effective fill price, price impact, network fee, and the **net spread after slippage and fees** against CoinGecko. Phantom / Solflare connection is optional. With a Jupiter API key and a connected wallet, the quote comes back as a transaction you can sign. |
-| **Remote MCP endpoint `/mcp`** | Stateless Streamable HTTP MCP server with `get_tokenized_stock_spreads()` and `simulate_rwa_swap(output_mint, usdc_amount)`. |
+| **Remote MCP endpoint `/mcp`** | Stateless Streamable HTTP MCP server with five tools (below). |
+
+### Exclusive analytics
+
+These three features go beyond a price screen. Each one is in the UI, the REST API and the MCP server.
+
+**1. Next-Open Predictor (weekend / overnight gap).** Wall Street is shut about 70% of the week, but Solana xStock pools trade 24/7, so on-chain prices absorb weekend and overnight news first. While the market is closed, the predictor forecasts each underlying's next open:
+* `last_close` is the CoinGecko reference price at the last 16:00 ET close (13:00 on early-close days).
+* `predicted_open` is the live on-chain price, corrected by the model's own measured bias.
+* `implied_gap_pct` and a HIGH / MEDIUM / LOW confidence are reported alongside.
+
+Every forecast ships with a **walk-forward backtest over the last 30 days of NYSE sessions**. The prediction is the on-chain close of the 08:00–09:00 ET hour, the actual is the CoinGecko reference at 10:00 ET, and the baseline is "no gap" (the previous close). The backtest reports direction hit rate, MAE vs that baseline and weekend-only error. During market hours the panel switches to today's realised call.
+
+On the 14 Dec 2026 capture, the backtest covered 155 sessions across 8 assets. The on-chain price called the open's direction 81% of the time, and its mean absolute error was 1.04% vs 2.00% for "no gap", which is 48% lower. Not every asset beats the baseline: SPYx moves too little overnight (0.77% vs 0.75%), so it is rated LOW. The confidence label exists for cases like this.
+
+**2. Executable Arbitrage Edge.** A displayed spread is not a tradeable one. For every asset the scanner takes two **live Jupiter quotes at the same notional**: buy (USDC → xAsset) and sell (xAsset → USDC). Pool fees and price impact are already inside Jupiter's `outAmount`. It then subtracts the Solana network fee (base + p75 priority fee, in bps of notional) and a user-set hedge cost for the reference leg:
+```
+gross_edge_bps(BUY)  = (reference − buy_fill)  / reference × 10 000
+gross_edge_bps(SELL) = (sell_fill − reference) / reference × 10 000
+net_edge_bps         = gross − network_fee_bps − hedge_cost_bps
+```
+Assets are ranked by net edge with an estimated USD P&L. Status is `ACTIONABLE`, `ACTIONABLE_UNHEDGED_HOURS` (positive, but the underlying market is closed) or `NO_EDGE`.
+
+In the 14 Dec 2026 capture at $2,500 and a 10 bps hedge cost, the matrix showed four premiums. Executable quotes changed the picture:
+* MSTRx showed a +0.66% premium, but selling into the pool nets **−21 bps**, so it is `NO_EDGE`.
+* SLVx showed a +2.01% premium, but its pool holds about $4.5k, so a $2,500 buy costs **−3,974 bps**. It is `NO_EDGE`.
+* SPYx (sell, +66 bps, about +$16.60), QQQx (+28 bps) and NVDAx (+23 bps) were positive. All three were `ACTIONABLE_UNHEDGED_HOURS` because it was pre-market.
+* The network fee was 0.014 bps of notional, so on Solana the cost that matters is pool depth, not gas.
+
+**3. Spread History by Market Session.** The scanner aligns GeckoTerminal **hourly pool OHLCV** with CoinGecko **hourly `market_chart`** by hour end and plots the NAV spread for 3, 7, 14 or 30 days. Hours when the US market is closed are shaded, using the same NYSE calendar as everywhere else. Stats quantify the weekend effect: average |spread| while open vs closed, the closed-hours widening multiple (×), and the share of hours outside the ±0.5% band. The chart has a crosshair tooltip. In the NVDAx 7-day window ending 14 Dec 2026, closed hours were *not* wider: 0.23% average |spread| vs 0.27% while open (0.84×). The tool measures the weekend effect rather than assuming it.
 
 ### Signals (deterministic)
 
@@ -85,7 +114,7 @@ No secrets are committed. `.env` is git-ignored.
 pip install pytest && python -m pytest -q
 ```
 
-The tests run offline and cover the signal thresholds, the NYSE calendar (weekends, holidays, early close), asset lookup and the MCP JSON-RPC surface.
+The tests run offline and cover the signal thresholds, the NYSE calendar (weekends, holidays, early close), asset lookup, the predictor backtest, hourly alignment and the MCP JSON-RPC surface.
 
 ### Deploy to Vercel
 
@@ -106,11 +135,14 @@ vercel --prod            # add COINGECKO_API_KEY / SOLANA_RPC_URL / JUPITER_API_
 | Reference price for any asset whose coin is outside those categories, and the SOL/USD rate for fee conversion | `GET /simple/price?ids=…&vs_currencies=usd` |
 | On-chain Solana DEX price, 24h volume, total pool reserve (liquidity depth), decimals and the linked CoinGecko coin id for all 10 mints in one call | `GET /onchain/networks/solana/tokens/multi/{addresses}?include=top_pools` (Pro) · `api.geckoterminal.com/api/v2/networks/solana/tokens/multi/{addresses}` (public) |
 | Every DEX pool for one asset (`/api/assets/{ticker}/pools`) | `GET /onchain/networks/solana/tokens/{mint}/pools` |
+| Hourly on-chain candles for the spread history and the predictor backtest | `GET /onchain/networks/solana/pools/{pool}/ohlcv/hour?token={mint}&limit=…` |
+| Hourly reference history for the spread history and the predictor's close/open anchors | `GET /coins/{id}/market_chart?vs_currency=usd&days=…` |
 
 * **Category ids.** The brief named `tokenized-stock` and `real-world-assets-rwa`. CoinGecko's own tokenized-stock guide uses **`xstocks-ecosystem`**, which is the only category that also contains SPYx, QQQx, GLDx and SLVx. All three were checked live on 14 Dec 2026 and the app scans all three.
 * **Joining the two datasets.** Each GeckoTerminal token carries `coingecko_coin_id`. The app joins the on-chain row to the CoinGecko market row on that id and falls back to the symbol, so the reference price is always the same CoinGecko coin that GeckoTerminal links to the mint.
+* **Full precision.** `/coins/markets` and `/simple/price` are called with `precision=full`. Without it, CoinGecko rounds to 2 decimals: USDY came back as $1.16 instead of $1.1563, which showed a false −0.46% spread on an asset that was actually within 0.14% of fair value.
 * **Attribution.** Every matrix row and every MCP result includes `sources.coingecko` (`https://www.coingecko.com/en/coins/{id}`), `sources.geckoterminal_pool`, `sources.geckoterminal_token`, the exact API URLs and a Solscan link. The UI footer credits CoinGecko and GeckoTerminal.
-* **Rate limits.** Responses are cached for 60 s (`CACHE_TTL_SECONDS`) behind per-key locks, and the last good value is served for up to 10 min if CoinGecko answers 429.
+* **Rate limits.** Live data is cached for 60 s (`CACHE_TTL_SECONDS`) and history for 15 min, behind per-key locks, and history requests are throttled to 3 at a time. The last good value is served for up to 10 min if CoinGecko answers 429. The predictor makes about 20 history calls per refresh, which the public tier rate-limits. With a **Demo or Pro key it runs cleanly**. Without one, an asset whose CoinGecko history is rate-limited falls back to on-chain anchors and says so.
 
 ## How Solana is used
 
@@ -139,6 +171,9 @@ curl -s -X POST http://localhost:8000/mcp \
 |---|---|---|
 | `get_tokenized_stock_spreads` | none | Market session, summary, and one row per asset: prices, `nav_spread_pct`, `trade_signal`, liquidity, volume, sources |
 | `simulate_rwa_swap` | `output_mint` (mint or ticker), `usdc_amount`, optional `slippage_bps` | Jupiter route, tokens out, price impact, effective / worst-case / all-in spreads, priority fees |
+| `predict_market_open` | none | Per asset: last close, live on-chain price, predicted open, implied gap, confidence, 30-day backtest |
+| `get_arbitrage_edges` | optional `usdc_amount` (default 2500), `hedge_cost_bps` (default 10) | Ranked opportunities: direction, gross/net edge bps, USD P&L, status, both legs' fills |
+| `get_spread_history` | `asset`, optional `days` (1–30) | Hourly spread points tagged open/closed + widening stats |
 
 Client configuration, for example in Claude Desktop, Cursor or any MCP client that supports remote HTTP servers:
 
@@ -154,6 +189,9 @@ Client configuration, for example in Claude Desktop, Cursor or any MCP client th
 | `GET /api/simulate?asset=NVDAx&usdc=2500&slippage_bps=50[&taker=<wallet>]` | Swap simulation |
 | `GET /api/priority-fees` | Fee percentiles + swap cost estimate |
 | `GET /api/market-session` | NYSE session status |
+| `GET /api/predictor` | Next-open forecast + backtest for every asset |
+| `GET /api/arbitrage?usdc=2500&hedge_cost_bps=10` | Executable edge ranking |
+| `GET /api/history/{ticker}?days=7` | Hourly spread history by session |
 | `GET /api/assets` · `GET /api/assets/{ticker}/pools` | Universe and per-asset pools |
 | `POST /api/execute` | Relays a wallet-signed Swap V2 order to Jupiter (needs `JUPITER_API_KEY`) |
 | `GET /api/health` | Mode and key presence (never the key itself) |
@@ -164,9 +202,12 @@ Client configuration, for example in Claude Desktop, Cursor or any MCP client th
 |---|---|
 | Terminal: clock, fee banner, spread matrix | ![Terminal](docs/screenshots/terminal.png) |
 | Jupiter simulator: 2,500 USDC → NVDAx | ![Simulator](docs/screenshots/simulator.png) |
+| Next-Open Predictor with 30-day backtest | ![Predictor](docs/screenshots/predictor.png) |
+| Executable arbitrage edge at $2,500 | ![Arbitrage](docs/screenshots/arbitrage.png) |
+| NVDAx 7-day spread history, closed hours shaded | ![History](docs/screenshots/history.png) |
 | MCP: `tools/call get_tokenized_stock_spreads` | ![MCP](docs/screenshots/mcp.png) |
 
-The screenshots show real CoinGecko, GeckoTerminal, Jupiter (lite-api) and Solana RPC responses captured on 14 Dec 2026 at 12:59 UTC, which was pre-market on a Monday in New York.
+The screenshots show real CoinGecko, GeckoTerminal, Jupiter (lite-api) and Solana RPC responses captured on 14 Dec 2026 at 14:26 UTC (09:26 ET, pre-market on a Monday in New York). CoinGecko's public tier rate-limited the COINx hourly history during the capture, so COINx shows no backtest sessions in the predictor screenshot. With a Demo or Pro key this does not happen.
 
 ## Project structure
 
@@ -176,6 +217,9 @@ rwa_terminal/app.py             FastAPI routes (UI, REST, /mcp)
 rwa_terminal/coingecko_rwa.py   CoinGecko Pro/Demo/public + GeckoTerminal client
 rwa_terminal/jupiter_quote.py   Jupiter quote cascade + Solana RPC (priority fees, decimals)
 rwa_terminal/spread_engine.py   NAV spread, trade signal, NYSE session, matrix + simulation
+rwa_terminal/predictor.py       Next-open predictor + walk-forward backtest
+rwa_terminal/arbitrage.py       Executable edge scanner (two-sided Jupiter quotes)
+rwa_terminal/history.py         Hourly OHLCV / market_chart alignment, spread history
 rwa_terminal/mcp_server.py      Stateless Streamable HTTP MCP server
 rwa_terminal/config.py          Settings + verified asset universe
 rwa_terminal/http_utils.py      Pooled httpx client, TTL cache with stale fallback
@@ -190,7 +234,8 @@ This is a **brand-new, standalone project written from scratch during the hackat
 * The CoinGecko + GeckoTerminal RWA client with Pro / Demo / public modes, category merging, coin-id joining and per-row attribution.
 * The Jupiter quote cascade, updated for Jupiter's 2026 Swap V2 / lite-api endpoints, plus Solana RPC priority-fee and decimals helpers.
 * The deterministic spread engine: NAV spread, ±0.5% signal bands, and the NYSE session classifier with the holiday and early-close calendar.
-* The stateless remote MCP server with two tools.
+* Three exclusive analytics: the next-open predictor with its walk-forward backtest, the executable arbitrage edge scanner, and the session-shaded spread history.
+* The stateless remote MCP server with five tools.
 * The single-file institutional terminal UI: live clocks, fee banner, sortable matrix, simulator, optional Phantom/Solflare signing.
 * Vercel deployment config, offline tests and this README.
 
