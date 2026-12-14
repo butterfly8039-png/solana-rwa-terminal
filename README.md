@@ -18,6 +18,8 @@ uvicorn api.index:app --port 8000          # open http://localhost:8000
 
 ### 3-minute demo script
 
+To record it automatically, with a voiceover built from the numbers on screen at recording time, see [scripts/demo](scripts/demo/README.md).
+
 | Time | Show | Say |
 |---|---|---|
 | 0:00–0:20 | Header clock and session pill, fee banner | "xStocks trade on Solana 24/7, but Wall Street is open about 30% of the week. This terminal measures what happens in the gap." |
@@ -262,6 +264,7 @@ rwa_terminal/mcp_server.py      Stateless Streamable HTTP MCP server
 rwa_terminal/config.py          Settings + verified asset universe
 rwa_terminal/http_utils.py      Pooled httpx client, TTL cache with stale fallback
 rwa_terminal/static/index.html  Terminal UI (vanilla JS, no build step)
+scripts/demo/record_demo.py     Playwright + edge-tts + ffmpeg demo-video recorder
 tests/                          Offline unit tests
 ```
 
