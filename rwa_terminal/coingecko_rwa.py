@@ -103,15 +103,60 @@ async def fetch_category_markets(category: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
-async def fetch_reference_markets(categories: Iterable[str] = COINGECKO_CATEGORIES) -> dict[str, Any]:
-    """Merge /coins/markets across tokenized-stock / RWA categories.
+CG_MARKETS_IDS_MAX = 250
 
-    Returns ``{"by_id": {...}, "by_symbol": {...}, "errors": [...], "categories_ok": [...]}``.
-    A category id CoinGecko does not recognise simply contributes nothing.
+
+async def fetch_markets_by_ids(coin_ids: list[str]) -> list[dict]:
+    """GET /coins/markets?vs_currency=usd&ids=<ids> in pages of up to 250 ids."""
+    out: list[dict] = []
+    for i in range(0, len(coin_ids), CG_MARKETS_IDS_MAX):
+        chunk = coin_ids[i : i + CG_MARKETS_IDS_MAX]
+        params = {
+            "vs_currency": "usd",
+            "ids": ",".join(chunk),
+            "order": "market_cap_desc",
+            "per_page": CG_MARKETS_IDS_MAX,
+            "page": 1,
+            "price_change_percentage": "24h",
+            "precision": "full",
+        }
+        data, _ = await _rest("/coins/markets", params)
+        out.extend(data if isinstance(data, list) else [])
+    return out
+
+
+def _index_markets(rows: Iterable[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
+    by_id: dict[str, dict] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("id"):
+            by_id.setdefault(row["id"], row)
+    by_symbol: dict[str, dict] = {}
+    for row in by_id.values():
+        sym = str(row.get("symbol", "")).lower()
+        if sym and (sym not in by_symbol or (row.get("market_cap") or 0) > (by_symbol[sym].get("market_cap") or 0)):
+            by_symbol[sym] = row
+    return by_id, by_symbol
+
+
+async def fetch_reference_markets(
+    coin_ids: Iterable[str] | None = None, categories: Iterable[str] = COINGECKO_CATEGORIES
+) -> dict[str, Any]:
+    """Reference prices from CoinGecko /coins/markets.
+
+    With ``coin_ids`` (the normal path: every asset in the universe carries its id) the
+    whole universe costs one call per 250 assets. Without ids, the tokenized-stock / RWA
+    categories are scanned instead. Returns
+    ``{"by_id": {...}, "by_symbol": {...}, "errors": [...], "categories_ok": [...]}``.
     """
+    ids = sorted({c for c in (coin_ids or []) if c})
+    categories = tuple(categories)
 
-    async def _load() -> dict[str, Any]:
-        by_id: dict[str, dict] = {}
+    async def _load_ids() -> dict[str, Any]:
+        by_id, by_symbol = _index_markets(await fetch_markets_by_ids(ids))
+        return {"by_id": by_id, "by_symbol": by_symbol, "errors": [], "categories_ok": [], "query": "ids"}
+
+    async def _load_categories() -> dict[str, Any]:
+        rows: list[dict] = []
         errors: list[str] = []
         ok: list[str] = []
         results = await asyncio.gather(*(fetch_category_markets(c) for c in categories), return_exceptions=True)
@@ -120,19 +165,16 @@ async def fetch_reference_markets(categories: Iterable[str] = COINGECKO_CATEGORI
                 errors.append(f"{cat}: {getattr(res, 'message', str(res))}")
                 continue
             ok.append(cat)
-            for row in res:
-                if isinstance(row, dict) and row.get("id"):
-                    by_id.setdefault(row["id"], row)
+            rows.extend(res)
         if not ok:
             raise UpstreamError("coingecko", "all category requests failed: " + "; ".join(errors))
-        by_symbol: dict[str, dict] = {}
-        for row in by_id.values():
-            sym = str(row.get("symbol", "")).lower()
-            if sym and (sym not in by_symbol or (row.get("market_cap") or 0) > (by_symbol[sym].get("market_cap") or 0)):
-                by_symbol[sym] = row
-        return {"by_id": by_id, "by_symbol": by_symbol, "errors": errors, "categories_ok": ok}
+        by_id, by_symbol = _index_markets(rows)
+        return {"by_id": by_id, "by_symbol": by_symbol, "errors": errors, "categories_ok": ok, "query": "categories"}
 
-    return await cache.get_or_set("cg:markets:" + ",".join(categories), get_settings().cache_ttl_seconds, _load)
+    ttl = get_settings().cache_ttl_seconds
+    if ids:
+        return await cache.get_or_set("cg:markets:ids:" + ",".join(ids), ttl, _load_ids)
+    return await cache.get_or_set("cg:markets:" + ",".join(categories), ttl, _load_categories)
 
 
 async def fetch_simple_prices(coin_ids: Iterable[str]) -> dict[str, dict]:

@@ -1,6 +1,7 @@
 """Executable arbitrage edge: does a DEX premium survive real execution at a given size?
 
-For every asset, two live Jupiter quotes are taken at the same USDC notional:
+For the deepest assets (``ARB_MAX_ASSETS`` with at least ``ARB_MIN_LIQUIDITY_USD`` of
+pools, ranked by live GeckoTerminal liquidity), two live Jupiter quotes are taken at the same USDC notional:
 
 * BUY on-chain  : USDC -> xAsset   effective price = USDC in / tokens out
 * SELL on-chain : xAsset -> USDC   tokens in = notional / reference price
@@ -31,6 +32,8 @@ from .config import ASSETS, USDC_DECIMALS, USDC_MINT, Asset
 from .http_utils import cache
 
 _sem = asyncio.Semaphore(4)
+ARB_MAX_ASSETS = 15
+ARB_MIN_LIQUIDITY_USD = 100_000.0
 
 
 async def _quote(input_mint: str, output_mint: str, amount: int, slippage_bps: int) -> dict:
@@ -123,12 +126,13 @@ async def scan_edges(usdc_amount: float = 2500.0, hedge_cost_bps: float = 10.0, 
         fee_bps = round(fee_usd / usdc_amount * 1e4, 3) if fee_usd else 0.0
         is_open = matrix["market_session"]["is_open"]
         rows = {r["mint"]: r for r in matrix["rows"]}
+        scan = se.deepest_assets(matrix["rows"], ARB_MAX_ASSETS, ARB_MIN_LIQUIDITY_USD)
         results = await asyncio.gather(
-            *(_edge_for(a, rows[a.mint], usdc_amount, slippage_bps, fee_bps, hedge_cost_bps, is_open) for a in ASSETS),
+            *(_edge_for(a, rows[a.mint], usdc_amount, slippage_bps, fee_bps, hedge_cost_bps, is_open) for a in scan),
             return_exceptions=True,
         )
         clean = []
-        for a, r in zip(ASSETS, results):
+        for a, r in zip(scan, results):
             if isinstance(r, Exception):
                 clean.append({"ticker": a.ticker, "ok": False, "status": "ERROR", "error": getattr(r, "message", str(r))})
             else:
@@ -144,6 +148,9 @@ async def scan_edges(usdc_amount: float = 2500.0, hedge_cost_bps: float = 10.0, 
             "network_fee_usd": fee_usd,
             "network_fee_bps": fee_bps,
             "market_session": matrix["market_session"],
+            "scanned": len(scan),
+            "universe": len(ASSETS),
+            "selection": f"top {ARB_MAX_ASSETS} by live pool liquidity, min ${ARB_MIN_LIQUIDITY_USD:,.0f}",
             "actionable": sum(r.get("status", "").startswith("ACTIONABLE") for r in clean),
             "opportunities": clean,
             "method": __doc__.strip(),

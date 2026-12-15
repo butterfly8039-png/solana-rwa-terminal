@@ -9,3 +9,5 @@ venv/
 
 # demo recorder output
 demo-output/
+build/
+*.egg-info/

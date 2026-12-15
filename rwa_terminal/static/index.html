@@ -135,6 +135,18 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
 .mcp code,.mcp pre{background:#0a0e14;border:1px solid var(--line);border-radius:3px}
 .mcp pre{padding:10px;overflow:auto;max-height:420px;margin:8px 0 0;color:#b9c3d3;white-space:pre-wrap;word-break:break-all}
 .mcp code{padding:1px 5px;color:var(--amber)}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}
+.toolbar .count{margin-left:auto;font:600 11px var(--mono);color:var(--dim)}
+.search{background:#0a0e14;border:1px solid var(--line2);border-radius:3px;padding:5px 9px;font:600 11px var(--mono);width:220px;outline:none;color:var(--text)}
+.search:focus{border-color:var(--amber)}
+select.btn{color:var(--text)}
+.install{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin:4px 0 12px}
+.icard{border:1px solid var(--line2);border-radius:3px;background:#0a0e14;padding:10px;min-width:0}
+.icard h3{margin:0 0 6px;font:700 11px var(--mono);letter-spacing:.1em;color:var(--text);text-transform:uppercase;display:flex;justify-content:space-between;align-items:center;gap:6px}
+.icard p{margin:0 0 6px;color:var(--mute);font:11px var(--mono)}
+.icard pre{margin:0;padding:8px;max-height:none;font:11px var(--mono);color:#b9c3d3;white-space:pre-wrap;word-break:break-all;background:#06090d}
+.icard .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.icard a.btn{text-decoration:none;color:var(--text)}
 .toolrow{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px dotted var(--line)}
 .skeleton{color:var(--mute)}
 .col{min-width:0}
@@ -230,11 +242,16 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
         <h2>Spread Matrix</h2>
         <span class="sub" id="matrix-sub">Solana DEX price vs CoinGecko price of the same token</span>
         <div class="right">
-          <div class="seg" id="class-filter">
-            <button class="on" data-c="ALL">ALL</button><button data-c="Equity">EQ</button><button data-c="ETF">ETF</button><button data-c="Commodity">CMDTY</button><button data-c="Treasury">TSY</button>
-          </div>
           <button class="btn" id="refresh">↻ REFRESH</button>
         </div>
+      </div>
+      <div class="toolbar">
+        <input id="mx-search" class="search" type="search" placeholder="Search ticker, name or mint" aria-label="Search assets" autocomplete="off">
+        <select id="mx-issuer" class="btn" aria-label="Issuer"><option value="">All issuers</option><option value="xStocks">xStocks (Backed)</option><option value="Backpack">Backpack Securities</option><option value="Ondo">Ondo Global Markets</option><option value="OTHER">Gold &amp; other RWA</option></select>
+        <div class="seg" id="class-filter">
+          <button class="on" data-c="ALL">ALL</button><button data-c="Equity">EQUITY</button><button data-c="ETF">ETF</button><button data-c="Commodity">CMDTY</button><button data-c="Treasury">TSY</button><button data-c="RWA">GOLD · RWA</button>
+        </div>
+        <span class="count" id="matrix-count">—</span>
       </div>
       <div class="strip closed-strip" hidden></div>
       <div class="kpis">
@@ -322,8 +339,18 @@ tbody tr{cursor:pointer} tbody tr:hover{background:#121925} tbody tr.sel{backgro
     <section class="panel" id="mcp-panel">
       <div class="phead"><h2>API · MCP · Blinks</h2><span class="sub">Streamable HTTP · stateless · JSON-RPC 2.0</span><div class="right"><button class="btn" id="mcp-list">tools/list</button><button class="btn" id="mcp-call">CALL get_tokenized_stock_spreads</button></div></div>
       <div class="mcp">
-        <div class="toolrow"><span><code>POST <span id="mcp-url">/mcp</span></code></span><span class="muted">Add to any MCP client as a remote HTTP server</span></div>
-        <div class="toolrow"><span><code>get_tokenized_stock_spreads()</code></span><span class="muted">Full DEX-premium matrix + market session</span></div>
+        <div class="toolrow"><span><code>POST <span id="mcp-url">/mcp</span></code></span><span class="muted">Remote MCP server (Streamable HTTP) · no key, no sign-in</span></div>
+        <h2 style="margin:12px 0 8px;font:700 11px var(--mono);letter-spacing:.14em;color:var(--amber)">ADD TO YOUR AI AGENT</h2>
+        <div class="install" id="install">
+          <div class="icard"><h3>Claude Code <button class="btn" data-copy="i-cc">COPY</button></h3><p>Run in a terminal:</p><pre id="i-cc"></pre></div>
+          <div class="icard"><h3>Claude Desktop / claude.ai</h3><p>Settings → Connectors → Add custom connector, paste this URL:</p><pre id="i-cd"></pre><div class="acts"><button class="btn" data-copy="i-cd">COPY URL</button></div></div>
+          <div class="icard"><h3>Cursor</h3><p>One click, or add to <code>.cursor/mcp.json</code>:</p><pre id="i-cu"></pre><div class="acts"><a class="btn primary" id="i-cu-link" href="#">ADD TO CURSOR</a><button class="btn" data-copy="i-cu">COPY JSON</button></div></div>
+          <div class="icard"><h3>VS Code (Copilot)</h3><p>One click, or add to <code>.vscode/mcp.json</code>:</p><pre id="i-vs"></pre><div class="acts"><a class="btn primary" id="i-vs-link" href="#">ADD TO VS CODE</a><button class="btn" data-copy="i-vs">COPY JSON</button></div></div>
+          <div class="icard"><h3>Local (stdio, any client) <button class="btn" data-copy="i-st">COPY</button></h3><p>Runs on your machine with <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a>; same 8 tools, your own API keys optional:</p><pre id="i-st"></pre></div>
+          <div class="icard"><h3>Stdio-only clients <button class="btn" data-copy="i-mr">COPY</button></h3><p>Bridge this remote server with mcp-remote:</p><pre id="i-mr"></pre></div>
+        </div>
+        <div class="toolrow"><span><code>list_tokenized_assets(asset_class, search)</code></span><span class="muted">The verified universe (xStocks, Backpack, Ondo, gold, USDY)</span></div>
+        <div class="toolrow"><span><code>get_tokenized_stock_spreads(asset_class, issuer, search, sort, limit)</code></span><span class="muted">DEX-premium matrix + market session</span></div>
         <div class="toolrow"><span><code>simulate_rwa_swap(output_mint, usdc_amount)</code></span><span class="muted">Jupiter route, impact, net spread after costs</span></div>
         <div class="toolrow"><span><code>predict_market_open()</code> · <code>get_arbitrage_edges(usdc_amount)</code> · <code>get_spread_history(asset, days)</code></span><span class="muted">Exclusive analytics</span></div>
         <div class="toolrow"><span><code>get_premium_alerts(threshold_pct)</code> · <code>build_swap_transaction(asset, usdc_amount, user_public_key)</code></span><span class="muted">Alerts with risk flags · unsigned swap for a wallet</span></div>
@@ -362,7 +389,7 @@ const compact = (v) => v == null ? "—" : "$" + Intl.NumberFormat("en-US", {not
 const pct = (v, plus = true) => v == null ? "—" : (plus && v > 0 ? "+" : "") + Number(v).toFixed(2) + "%";
 const spreadCls = (v) => v == null ? "flat" : v <= -0.5 ? "neg" : v >= 0.5 ? "pos" : "flat";
 
-const state = {rows: [], sortKey: "nav_spread_pct", sortDir: 1, cls: "ALL", selected: null, session: null, wallet: null, walletProvider: null, lastSim: null, threshold: 0.5};
+const state = {rows: [], sortKey: "nav_spread_pct", sortDir: 1, cls: "ALL", q: "", issuer: "", selected: null, session: null, wallet: null, walletProvider: null, lastSim: null, threshold: 0.5};
 
 /* ---------------- clocks & session ---------------- */
 const fmtET = new Intl.DateTimeFormat("en-US", {timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "short"});
@@ -422,6 +449,7 @@ const RISK_TEXT = {
   STALE_REFERENCE: ["STALE REF", "CoinGecko reference not updated for over 30 minutes", true],
   UNDERLYING_CLOSED: ["CLOSED", "US market closed: no hedge available, spreads can widen", false],
   NO_REFERENCE: ["NO REF", "No CoinGecko reference price", true],
+  REFERENCE_MISMATCH: ["CHECK REF", "DEX and CoinGecko prices differ by 20%+: likely a split, re-denomination or stale link, not a trade", true],
   NO_DEX_PRICE: ["NO DEX", "No on-chain price", true],
 };
 const SIG_TEXT = {DISCOUNT_BUY: "DISCOUNT", PREMIUM_OVERPRICED: "PREMIUM", FAIR_VALUE: "FAIR", NO_DATA: "NO DATA"};
@@ -439,7 +467,12 @@ function riskChips(r) {
 }
 function renderMatrix() {
   const body = $("matrix-body");
-  let rows = state.rows.filter((r) => state.cls === "ALL" || r.asset_class === state.cls);
+  const q = state.q.trim().toLowerCase();
+  const mainIssuers = ["xStocks", "Backpack", "Ondo Global"];
+  let rows = state.rows.filter((r) => (state.cls === "ALL" || r.asset_class === state.cls)
+    && (!state.issuer || (state.issuer === "OTHER" ? !mainIssuers.some((i) => r.issuer.includes(i)) : r.issuer.includes(state.issuer)))
+    && (!q || [r.ticker, r.underlying, r.underlying_symbol, r.mint, r.coingecko_id].some((v) => String(v || "").toLowerCase().includes(q))));
+  $("matrix-count").textContent = rows.length === state.rows.length ? `${rows.length} assets` : `${rows.length} of ${state.rows.length} assets`;
   const k = state.sortKey, dir = state.sortDir;
   rows = rows.slice().sort((a, b) => {
     let x = a[k], y = b[k];
@@ -495,7 +528,10 @@ let assetsPromise = null;
 function loadAssets() { return assetsPromise || (assetsPromise = fetchAssets()); }
 async function fetchAssets() {
   const {assets} = await (await fetch("/api/assets")).json();
-  $("sim-asset").innerHTML = assets.map((a) => `<option value="${esc(a.mint)}">${esc(a.ticker)} · ${esc(a.underlying)}</option>`).join("");
+  const groups = {};
+  assets.forEach((a) => (groups[a.asset_class] = groups[a.asset_class] || []).push(a));
+  $("sim-asset").innerHTML = Object.entries(groups).map(([cls, list]) => `<optgroup label="${esc(cls)}">` +
+    list.map((a) => `<option value="${esc(a.mint)}">${esc(a.ticker)} · ${esc(a.underlying)}${a.issuer.startsWith("Backpack") ? " (Backpack)" : a.issuer.startsWith("Ondo Global") ? " (Ondo)" : ""}</option>`).join("") + `</optgroup>`).join("");
 }
 function parseAmount() { return Number(String($("sim-amount").value).replace(/[$,\s]/g, "")); }
 function kv(label, value, cls = "") { return `<div class="kv"><span>${esc(label)}</span><span class="${cls}">${value}</span></div>`; }
@@ -755,7 +791,7 @@ async function loadPredictor() {
     $("p-imp").className = "num " + ((a.improvement_vs_naive_pct || 0) > 0 ? "neg" : "pos");
     const live = p.market_session.is_open;
     const age = Math.max(0, Math.round((Date.now() - new Date(p.generated_at)) / 60000));
-    $("pred-state").textContent = (live ? "SESSION LIVE · today's realised call" : "FORECASTING · next open " + etFmt.format(new Date(p.market_session.next_change_et)) + " ET") + ` · computed ${age ? age + " min ago" : "just now"}`;
+    $("pred-state").textContent = (live ? "SESSION LIVE · today's realised call" : "FORECASTING · next open " + etFmt.format(new Date(p.market_session.next_change_et)) + " ET") + ` · computed ${age ? age + " min ago" : "just now"}` + (p.universe ? ` · ${p.assets.length} deepest of ${p.universe}` : "");
     $("pred-body").innerHTML = p.assets.map((r) => {
       if (!r.ok) return `<tr><td class="l"><span class="tkr">${esc(r.ticker)}</span></td><td class="l und">${esc(r.underlying)}</td><td class="l muted" colspan="8">${esc(r.error)}</td></tr>`;
       const b = r.backtest || {};
@@ -786,7 +822,7 @@ async function loadArb() {
     const res = await fetch(`/api/arbitrage?usdc=${size}&hedge_cost_bps=${hedge}`); const a = await res.json();
     if (!res.ok) throw new Error(a.detail || a.error || res.status);
     $("tc-edge").textContent = a.actionable || "";
-    $("arb-meta").textContent = `${a.actionable} actionable at $${size.toLocaleString()} · network ${a.network_fee_bps.toFixed(2)} bps`;
+    $("arb-meta").textContent = `${a.actionable} actionable at $${size.toLocaleString()} · network ${a.network_fee_bps.toFixed(2)} bps` + (a.scanned ? ` · deepest ${a.scanned} of ${a.universe} assets` : "");
     $("arb-body").innerHTML = a.opportunities.map((r) => {
       if (!r.ok) return `<tr><td class="l num">${r.rank}</td><td class="l"><span class="tkr">${esc(r.ticker)}</span></td><td class="l muted" colspan="8">${esc(r.error || "")}</td><td class="l"><span class="badge s-${esc(r.status)}">${esc(r.status)}</span></td></tr>`;
       const leg = r.legs[r.direction];
@@ -890,12 +926,32 @@ async function mcp(method, params) {
   $("mcp-out").textContent = JSON.stringify(shown, null, 2);
 }
 
+/* ---------------- MCP install snippets (built from this deployment's own URL) ---------------- */
+const REPO = "https://github.com/butterfly8039-png/solana-rwa-terminal";
+function renderInstall() {
+  const url = location.origin + "/mcp", name = "rwa-terminal";
+  $("i-cc").textContent = `claude mcp add --transport http ${name} ${url}`;
+  $("i-cd").textContent = url;
+  $("i-cu").textContent = JSON.stringify({mcpServers: {[name]: {url}}}, null, 2);
+  $("i-cu-link").href = "cursor://anysphere.cursor-deeplink/mcp/install?name=" + encodeURIComponent(name) + "&config=" + btoa(JSON.stringify({url}));
+  $("i-vs").textContent = JSON.stringify({servers: {[name]: {type: "http", url}}}, null, 2);
+  $("i-vs-link").href = "vscode:mcp/install?" + encodeURIComponent(JSON.stringify({name, type: "http", url}));
+  $("i-st").textContent = JSON.stringify({mcpServers: {[name]: {command: "uvx", args: ["--from", "git+" + REPO, "rwa-terminal-mcp"]}}}, null, 2);
+  $("i-mr").textContent = JSON.stringify({mcpServers: {[name]: {command: "npx", args: ["-y", "mcp-remote", url]}}}, null, 2);
+}
+$("install").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-copy]"); if (!b) return;
+  try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); const t = b.textContent; b.textContent = "COPIED"; setTimeout(() => (b.textContent = t), 1200); } catch (err) {}
+});
+
 /* ---------------- wiring ---------------- */
 document.querySelectorAll("#matrix th").forEach((th) => th.addEventListener("click", () => {
   const k = th.dataset.k; if (k === "sources") return;
   state.sortDir = state.sortKey === k ? -state.sortDir : (k === "ticker" || k === "underlying" || k === "trade_signal" ? 1 : -1);
   state.sortKey = k; renderMatrix();
 }));
+$("mx-search").addEventListener("input", (e) => { state.q = e.target.value; renderMatrix(); });
+$("mx-issuer").addEventListener("change", (e) => { state.issuer = e.target.value; renderMatrix(); });
 $("class-filter").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   state.cls = b.dataset.c; document.querySelectorAll("#class-filter button").forEach((x) => x.classList.toggle("on", x === b)); renderMatrix();
@@ -929,6 +985,7 @@ setInterval(() => { if (state.wallet) loadBalances(); }, 30000);
 $("mcp-list").addEventListener("click", () => mcp("tools/list", {}));
 $("mcp-call").addEventListener("click", () => mcp("tools/call", {name: "get_tokenized_stock_spreads", arguments: {}}));
 $("mcp-url").textContent = location.origin + "/mcp"; $("mcp-url2").textContent = location.origin + "/mcp";
+renderInstall();
 $("blink-url").textContent = location.origin + "/api/actions/buy/NVDAx";
 $("blink-link").href = "https://dial.to/?action=" + encodeURIComponent("solana-action:" + location.origin + "/api/actions/buy/NVDAx");
 if (alertsState.thr) $("al-thr").value = alertsState.thr; if (alertsState.liq) $("al-liq").value = alertsState.liq;

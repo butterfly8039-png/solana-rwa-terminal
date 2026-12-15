@@ -31,6 +31,7 @@ BACKTEST_DAYS = 30
 PREDICTOR_TTL = 600.0  # recomputed in the background at most every 10 min
 PRED_TIME = time(9, 0)     # hour end of the last full pre-market hour
 ACTUAL_TIME = time(10, 0)  # first full hour of the regular session
+PREDICTOR_MAX_ASSETS = 12  # two 30-day hourly series per asset: keep within public rate limits
 MIN_MOVE_FOR_DIRECTION = 0.10  # %, gaps smaller than this are not scored for direction
 
 
@@ -166,7 +167,8 @@ async def predict_open(now: datetime | None = None) -> dict[str, Any]:
         now = fixed_now or datetime.now(timezone.utc)  # a background refresh must use the time it runs
         matrix = await se.build_spread_matrix(now)
         rows = {r["mint"]: r for r in matrix["rows"]}
-        results = await asyncio.gather(*(predict_asset(a, rows[a.mint], now) for a in ASSETS))
+        picked = se.deepest_assets(matrix["rows"], PREDICTOR_MAX_ASSETS, classes=se.SESSION_BOUND_CLASSES)
+        results = await asyncio.gather(*(predict_asset(a, rows[a.mint], now) for a in picked))
         ok = [r for r in results if r.get("ok") and r["backtest"].get("sessions")]
         tot = sum(r["backtest"]["sessions"] for r in ok)
         agg = None
@@ -186,6 +188,8 @@ async def predict_open(now: datetime | None = None) -> dict[str, Any]:
             "generated_at": now.isoformat(timespec="seconds"),
             "market_session": matrix["market_session"],
             "aggregate_backtest": agg,
+            "universe": len(ASSETS),
+            "selection": f"top {PREDICTOR_MAX_ASSETS} session-bound assets by live pool liquidity",
             "assets": results,
             "method": __doc__.strip(),
         }

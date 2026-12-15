@@ -282,6 +282,9 @@ def matrix_text(d: dict) -> str:
     priced = [r for r in rows if r.get("s") is not None]
     thr = d.get("threshold") or 0.5
     parts = [
+        f"The spread matrix covers {len(rows)} tokenized stocks, gold and treasury tokens on Solana. It compares "
+        "each token's Solana DEX price from GeckoTerminal with CoinGecko's price for the same token."
+        if len(rows) > 12 else
         "The spread matrix compares each token's Solana DEX price from GeckoTerminal with CoinGecko's price for "
         "the same token, aggregated across all its venues."
     ]
@@ -291,8 +294,17 @@ def matrix_text(d: dict) -> str:
         if tradeable:
             w = max(tradeable, key=lambda r: abs(r["s"]))
             parts.append(f"The widest gap on a liquid pool is {speak_ticker(w['t'])}, at {say_pct(w['s'])}.")
-        thin = [r for r in priced if "THIN_LIQUIDITY" in r["flags"] and abs(r["s"]) >= thr]
-        if thin:
+        odd = [r for r in priced if "REFERENCE_MISMATCH" in r["flags"]]
+        if odd:
+            o = max(odd, key=lambda r: abs(r["s"]))
+            parts.append(
+                f"{speak_ticker(o['t'])} shows {say_pct(o['s'])}. A gap that wide between two prices of the same token "
+                "points to a split or a stale link, so it is flagged: check the reference, don't trade it."
+            )
+            thin_said = True
+        thin = [r for r in priced if "THIN_LIQUIDITY" in r["flags"] and "REFERENCE_MISMATCH" not in r["flags"]
+                and abs(r["s"]) >= thr]
+        if thin and not thin_said:
             t = max(thin, key=lambda r: abs(r["s"]))
             parts.append(
                 f"{speak_ticker(t['t'])} shows {say_pct(t['s'])}, but its pool holds only {say_usd(t.get('liq'))}, "
@@ -612,11 +624,18 @@ def mcp_text(d: dict) -> str:
     count = f"{n} MCP tools" if n else "A remote MCP server"
     return (
         f"Everything here is also an API. {count} give AI agents the spreads, alerts, forecasts, executable edges "
-        "and an unsigned swap builder, and every asset is a Solana Blink that any wallet can render."
+        "and an unsigned swap builder. Add them to Claude, Cursor or VS Code in one command, or run them locally "
+        "with uv x. And every asset is a Solana Blink that any wallet can render."
     )
 
 
 async def mcp_perform(page: Page) -> None:
+    if await page.locator("#install").count():
+        await hl(page, "#install")
+        await glide(page, "#i-cc")
+        await page.wait_for_timeout(1500)
+        await glide(page, "#i-cu-link")
+        await page.wait_for_timeout(1500)
     await hl(page, "#mcp-panel")
     await glide(page, "#mcp-list")
     await page.click("#mcp-list")

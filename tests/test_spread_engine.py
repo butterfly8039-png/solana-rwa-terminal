@@ -48,7 +48,8 @@ def test_market_session_open_and_closed():
 def test_asset_lookup():
     assert len({a.mint for a in ASSETS}) == len(ASSETS)
     assert find_asset("nvdax").ticker == "NVDAx"
-    assert find_asset("NVDA").ticker == "NVDAx"
+    assert find_asset("NVDA").ticker == "NVDA"  # exact ticker (Backpack) wins over an underlying symbol
+    assert find_asset("META").ticker == "METAx"  # underlying symbol fallback
     assert find_asset("Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh").ticker == "NVDAx"
     assert find_asset("NOPE") is None
 
@@ -61,6 +62,7 @@ def test_mcp_initialize_list_and_errors():
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     tools = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).json()["result"]["tools"]
     assert {t["name"] for t in tools} == {
+        "list_tokenized_assets",
         "get_tokenized_stock_spreads", "simulate_rwa_swap", "predict_market_open", "get_arbitrage_edges", "get_spread_history",
         "get_premium_alerts", "build_swap_transaction"}
     bad = client.post("/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",

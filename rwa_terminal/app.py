@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from . import coingecko_rwa as cg
 from . import jupiter_quote as jup
 from . import alerts, arbitrage, history, mcp_server, predictor, solana_actions, spread_engine
-from .config import ASSETS, find_asset, get_settings
+from .config import ASSETS, UNIVERSE_META, find_asset, get_settings
 from .http_utils import UpstreamError, close_client, post_json
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -54,7 +54,7 @@ CDN_CACHE = {
 app = FastAPI(
     title="xStocks & RWA Spread Terminal",
     description="Solana tokenized stocks & RWA DEX-premium terminal powered by CoinGecko, GeckoTerminal, Jupiter and Solana RPC.",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -115,9 +115,12 @@ async def assets():
                 "asset_class": a.asset_class,
                 "issuer": a.issuer,
                 "mint": a.mint,
+                "coingecko_id": a.coingecko_id or None,
             }
             for a in ASSETS
-        ]
+        ],
+        "count": len(ASSETS),
+        "universe": UNIVERSE_META,
     }
 
 
@@ -127,8 +130,23 @@ async def market_session():
 
 
 @app.get("/api/spreads")
-async def spreads():
-    return await spread_engine.build_spread_matrix()
+async def spreads(
+    asset_class: str | None = Query(None, description="Equity, ETF, Commodity, Treasury or RWA"),
+    issuer: str | None = Query(None, description="Substring, e.g. xStocks or Backpack"),
+    q: str | None = Query(None, description="Ticker / name / mint substring"),
+    min_liquidity_usd: float = Query(0, ge=0),
+    sort: str | None = Query(None, description="abs_premium, liquidity, volume or ticker"),
+    limit: int | None = Query(None, ge=1, le=500),
+):
+    matrix = await spread_engine.build_spread_matrix()
+    if any((asset_class, issuer, q, min_liquidity_usd, sort, limit)):
+        try:
+            rows = spread_engine.filter_rows(matrix["rows"], asset_class, issuer, q, min_liquidity_usd,
+                                             sort or "abs_premium", limit)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        matrix = {**matrix, "rows": rows, "filtered": len(rows)}
+    return matrix
 
 
 @app.get("/api/assets/{identifier}/pools")

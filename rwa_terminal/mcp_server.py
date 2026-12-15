@@ -17,17 +17,39 @@ from fastapi.responses import JSONResponse, Response
 
 from . import alerts, arbitrage, history, predictor, spread_engine
 from . import jupiter_quote as jup
-from .config import ASSETS
+from .config import ASSET_CLASSES, ASSETS, UNIVERSE_META, find_asset
 from .http_utils import UpstreamError
 
 log = logging.getLogger("rwa_terminal.mcp")
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "rdx-solana-rwa-terminal", "title": "xStocks & RWA Spread Terminal", "version": "1.0.0"}
+SERVER_INFO = {"name": "rdx-solana-rwa-terminal", "title": "xStocks & RWA Spread Terminal", "version": "1.1.0"}
 
-_TICKERS = ", ".join(a.ticker for a in ASSETS)
+_TICKERS = (
+    f"{len(ASSETS)} verified Solana assets, e.g. NVDAx, TSLAx, SPYx, GLDx, USDY, Backpack's NVDA/AAPL, PAXG; "
+    "call list_tokenized_assets for the full list"
+)
+_ASSET_ARG = f"Ticker (NVDAx, AAPL), underlying symbol or Solana mint. {_TICKERS}."
 
 TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "list_tokenized_assets",
+        "title": "List the verified Solana tokenized stocks & RWAs",
+        "description": (
+            f"The {len(ASSETS)} assets this server covers: xStocks (Backed), Backpack Securities, Ondo Global Markets "
+            "stocks and RWAs (USDY, PAXG, XAUt0, ...). Each has ticker, underlying, asset class, issuer, Solana mint "
+            "and CoinGecko id. Every mint is CoinGecko-listed and cross-checked against GeckoTerminal. No network call."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "asset_class": {"type": "string", "enum": list(ASSET_CLASSES)},
+                "search": {"type": "string", "description": "Ticker, underlying name, symbol or mint substring."},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
     {
         "name": "get_tokenized_stock_spreads",
         "title": "Tokenized stock & RWA DEX premiums vs CoinGecko",
@@ -39,9 +61,21 @@ TOOLS: list[dict[str, Any]] = [
             "plus the current US market session status. Definition: premium = (Solana DEX price - CoinGecko "
             "aggregate price of the same token) / CoinGecko. CoinGecko aggregates the token across all its CEX and "
             "DEX venues, so this is a fair-value proxy, not the issuer's NAV and not the stock's exchange price. "
-            "The field keeps the legacy name nav_spread_pct for compatibility."
+            "The field keeps the legacy name nav_spread_pct for compatibility. The summary always covers the whole "
+            "universe; rows are filtered, sorted (default: widest premium first) and capped by limit (default 25)."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "asset_class": {"type": "string", "enum": list(ASSET_CLASSES)},
+                "issuer": {"type": "string", "description": "Issuer substring: xStocks, Backpack, Ondo, Paxos, Tether..."},
+                "search": {"type": "string", "description": "Ticker, underlying name, CoinGecko id or mint substring."},
+                "min_liquidity_usd": {"type": "number", "minimum": 0, "default": 0},
+                "sort": {"type": "string", "enum": list(spread_engine.SORT_KEYS), "default": "abs_premium"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 25},
+            },
+            "additionalProperties": False,
+        },
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
     },
     {
@@ -57,7 +91,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "output_mint": {
                     "type": "string",
-                    "description": f"Solana mint address or ticker of the asset to buy. Supported tickers: {_TICKERS}.",
+                    "description": f"Asset to buy. {_ASSET_ARG}",
                 },
                 "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000000, "description": "USDC to spend, e.g. 500 or 2500."},
                 "slippage_bps": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Max slippage in basis points."},
@@ -109,7 +143,7 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "asset": {"type": "string", "description": f"Ticker or mint. Supported: {_TICKERS}."},
+                "asset": {"type": "string", "description": _ASSET_ARG},
                 "days": {"type": "integer", "minimum": 1, "maximum": 30, "default": 7},
             },
             "required": ["asset"],
@@ -123,7 +157,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Assets whose DEX premium vs CoinGecko is at or beyond threshold_pct (either direction), ranked by "
             "severity. Every alert carries risk_level and risk_flags (THIN_LIQUIDITY, LOW_VOLUME, STALE_REFERENCE, "
-            "UNDERLYING_CLOSED, NO_REFERENCE). Severity WATCH means the spread is real on screen but not tradeable "
+            "UNDERLYING_CLOSED, NO_REFERENCE, REFERENCE_MISMATCH). Severity WATCH means the spread is real on screen but not tradeable "
             "as displayed. Poll it to alert a user."
         ),
         "inputSchema": {
@@ -147,7 +181,7 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "asset": {"type": "string", "description": f"Ticker or mint. Supported: {_TICKERS}."},
+                "asset": {"type": "string", "description": _ASSET_ARG},
                 "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000},
                 "user_public_key": {"type": "string", "description": "Base58 Solana wallet address that will sign."},
                 "slippage_bps": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50},
@@ -176,10 +210,32 @@ def _tool_result(payload: Any, is_error: bool = False) -> dict:
     return out
 
 
+def _list_assets(asset_class: str | None, search: str | None) -> dict:
+    q = (search or "").strip().lower()
+    hit = find_asset(search) if search else None
+    rows = [
+        {"ticker": a.ticker, "underlying": a.underlying, "underlying_symbol": a.underlying_symbol,
+         "asset_class": a.asset_class, "issuer": a.issuer, "mint": a.mint, "coingecko_id": a.coingecko_id or None}
+        for a in ASSETS
+        if (not asset_class or a.asset_class.lower() == asset_class.lower())
+        and (not q or a is hit or any(q in v.lower() for v in (a.ticker, a.underlying, a.underlying_symbol, a.mint, a.coingecko_id)))
+    ]
+    return {"count": len(rows), "universe_size": len(ASSETS), "universe": UNIVERSE_META, "assets": rows}
+
+
 async def _call_tool(name: str, args: dict) -> dict:
+    if name == "list_tokenized_assets":
+        return _tool_result(_list_assets(args.get("asset_class"), args.get("search")))
     if name == "get_tokenized_stock_spreads":
         matrix = await spread_engine.build_spread_matrix()
-        return _tool_result(matrix)
+        try:
+            rows = spread_engine.filter_rows(
+                matrix["rows"], args.get("asset_class"), args.get("issuer"), args.get("search"),
+                float(args.get("min_liquidity_usd") or 0), args.get("sort") or "abs_premium", int(args.get("limit") or 25),
+            )
+        except (TypeError, ValueError) as exc:
+            return _tool_result({"error": str(exc)}, True)
+        return _tool_result({**matrix, "rows": rows, "rows_returned": len(rows)})
     if name == "simulate_rwa_swap":
         mint = args.get("output_mint")
         amount = args.get("usdc_amount")
@@ -245,8 +301,10 @@ async def handle_message(msg: Any) -> dict | None:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": SERVER_INFO,
                 "instructions": (
-                    "Use get_tokenized_stock_spreads for the live premium/discount matrix of Solana tokenized "
-                    "stocks & RWAs, then simulate_rwa_swap to price a USDC entry via Jupiter."
+                    f"Covers {len(ASSETS)} Solana tokenized stocks & RWAs (list_tokenized_assets). Use "
+                    "get_tokenized_stock_spreads for the live DEX premium/discount vs CoinGecko, get_premium_alerts "
+                    "for what crossed a threshold, simulate_rwa_swap to price a USDC entry via Jupiter, and "
+                    "build_swap_transaction for an unsigned transaction the user signs in their own wallet."
                 ),
             },
         )

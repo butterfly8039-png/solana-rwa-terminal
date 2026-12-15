@@ -37,6 +37,9 @@ SIGNAL_NO_DATA = "NO_DATA"
 THIN_LIQUIDITY_USD = 50_000.0
 LOW_VOLUME_USD = 10_000.0
 STALE_REFERENCE_MINUTES = 30.0
+# A gap this wide between two prices of the same token is almost never a trade: it is a split,
+# a re-denomination or a stale CoinGecko link. Shown, but flagged HIGH risk.
+REFERENCE_MISMATCH_PCT = 20.0
 # Assets whose underlying trades on a US exchange session (USDY's NAV accrues daily instead).
 SESSION_BOUND_CLASSES = frozenset({"Equity", "ETF", "Commodity"})
 
@@ -114,6 +117,9 @@ def risk_flags(row: dict[str, Any], market_open: bool, now: datetime | None = No
             age = None
     if age is not None and age > STALE_REFERENCE_MINUTES:
         flags.append("STALE_REFERENCE"); high = True
+    spread = row.get("nav_spread_pct")
+    if spread is not None and abs(spread) >= REFERENCE_MISMATCH_PCT:
+        flags.append("REFERENCE_MISMATCH"); high = True
     if not market_open and row.get("asset_class") in SESSION_BOUND_CLASSES:
         flags.append("UNDERLYING_CLOSED")
     level = "HIGH" if high else ("MEDIUM" if flags else "LOW")
@@ -200,7 +206,7 @@ def market_session_status(now: datetime | None = None) -> dict[str, Any]:
 
 def _reference_for(asset: Asset, token: dict | None, markets: dict) -> tuple[str | None, dict | None]:
     """Find the CoinGecko market row for an asset: linked coin id first, then symbol."""
-    coin_id = (token or {}).get("coingecko_coin_id")
+    coin_id = asset.coingecko_id or (token or {}).get("coingecko_coin_id")
     if coin_id and coin_id in markets.get("by_id", {}):
         return coin_id, markets["by_id"][coin_id]
     row = markets.get("by_symbol", {}).get(asset.ticker.lower())
@@ -209,10 +215,65 @@ def _reference_for(asset: Asset, token: dict | None, markets: dict) -> tuple[str
     return coin_id, None
 
 
+def deepest_assets(rows: list[dict], limit: int, min_liquidity_usd: float = 0.0,
+                   classes: set[str] | frozenset[str] | None = None) -> list[Asset]:
+    """The ``limit`` priced assets with the deepest live pools (for the quote-heavy scans).
+
+    The arbitrage scan and the predictor make several upstream calls per asset, so they run
+    on the liquid head of the universe instead of all of it; the matrix covers everything.
+    """
+    by_mint = {a.mint: a for a in ASSETS}
+    picked = [
+        r for r in rows
+        if r.get("mint") in by_mint and r.get("dex_price_usd") and r.get("reference_price_usd")
+        and (r.get("liquidity_usd") or 0) >= min_liquidity_usd
+        and (classes is None or r.get("asset_class") in classes)
+    ]
+    picked.sort(key=lambda r: r.get("liquidity_usd") or 0, reverse=True)
+    return [by_mint[r["mint"]] for r in picked[:limit]]
+
+
+SORT_KEYS = ("abs_premium", "liquidity", "volume", "ticker")
+
+
+def filter_rows(
+    rows: list[dict],
+    asset_class: str | None = None,
+    issuer: str | None = None,
+    search: str | None = None,
+    min_liquidity_usd: float = 0.0,
+    sort: str = "abs_premium",
+    limit: int | None = None,
+) -> list[dict]:
+    """Narrow the matrix for API / agent callers (the universe is ~66 rows)."""
+    out = rows
+    if asset_class:
+        out = [r for r in out if str(r.get("asset_class", "")).lower() == asset_class.lower()]
+    if issuer:
+        out = [r for r in out if issuer.lower() in str(r.get("issuer", "")).lower()]
+    if search:
+        q = search.strip().lower()
+        out = [r for r in out if any(q in str(r.get(k) or "").lower()
+                                     for k in ("ticker", "underlying", "underlying_symbol", "mint", "coingecko_id"))]
+    if min_liquidity_usd:
+        out = [r for r in out if (r.get("liquidity_usd") or 0) >= min_liquidity_usd]
+    if sort not in SORT_KEYS:
+        raise ValueError(f"sort must be one of {', '.join(SORT_KEYS)}")
+    if sort == "abs_premium":
+        out = sorted(out, key=lambda r: abs(r["nav_spread_pct"]) if r.get("nav_spread_pct") is not None else -1, reverse=True)
+    elif sort == "liquidity":
+        out = sorted(out, key=lambda r: r.get("liquidity_usd") or 0, reverse=True)
+    elif sort == "volume":
+        out = sorted(out, key=lambda r: r.get("volume_24h_usd") or 0, reverse=True)
+    else:
+        out = sorted(out, key=lambda r: str(r.get("ticker", "")).lower())
+    return out[:limit] if limit else out
+
+
 async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
     """Assemble the full Tokenized Stocks & RWA spread matrix."""
     mints = [a.mint for a in ASSETS]
-    markets_task = cg.fetch_reference_markets()
+    markets_task = cg.fetch_reference_markets([a.coingecko_id for a in ASSETS if a.coingecko_id])
     onchain_task = cg.fetch_onchain_tokens(mints)
     markets, onchain = await asyncio.gather(markets_task, onchain_task, return_exceptions=True)
 
@@ -288,10 +349,13 @@ async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
     for r in rows:
         r.update(risk_flags(r, session["is_open"], now))
 
-    priced = [r for r in rows if r["nav_spread_pct"] is not None]
+    priced_all = [r for r in rows if r["nav_spread_pct"] is not None]
+    # averages and "widest" ignore REFERENCE_MISMATCH rows, which would swamp them
+    priced = [r for r in priced_all if "REFERENCE_MISMATCH" not in r["risk_flags"]]
     summary = {
         "assets": len(rows),
-        "priced": len(priced),
+        "priced": len(priced_all),
+        "reference_mismatches": len(priced_all) - len(priced),
         "discounts": sum(r["trade_signal"] == SIGNAL_DISCOUNT for r in rows),
         "premiums": sum(r["trade_signal"] == SIGNAL_PREMIUM for r in rows),
         "fair": sum(r["trade_signal"] == SIGNAL_FAIR for r in rows),
@@ -306,6 +370,7 @@ async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
             "thin_liquidity_usd": THIN_LIQUIDITY_USD,
             "low_volume_24h_usd": LOW_VOLUME_USD,
             "stale_reference_minutes": STALE_REFERENCE_MINUTES,
+            "reference_mismatch_pct": REFERENCE_MISMATCH_PCT,
         },
         "data_mode": {"coingecko": cg.access_mode(), "onchain": onchain.get("mode")},
         "signal_threshold_pct": get_settings().signal_threshold_pct,
