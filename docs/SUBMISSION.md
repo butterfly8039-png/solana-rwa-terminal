@@ -25,7 +25,7 @@ A judge can run it from the README in six commands, with no keys. The app degrad
 - Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances.
 - Phantom and Solflare sign keyless Jupiter swaps in both directions (buy with USDC, sell back to USDC). The server never sees a key, and swaps above 3% price impact are refused.
 - Every asset is a Solana Action / Blink.
-- Proven on mainnet: a 1 USDC → 0.864393 USDY swap signed with the terminal on 15 Dec 2026 (https://solscan.io/tx/sJMSPp5zYjdDV18xdBt4qSgemJPCr8gKECoQr6nkJpFXSrY4HVEnuzk3VN2YZfWTnemph1xSaMHe5Y8ZmNSqku2).
+- Proven on mainnet: a 1 USDC → 0.864393 USDY swap signed with the terminal on 15 Dec 2026 (https://solscan.io/tx/sJMSPp5zYjdDV18xdBt4qSgemJPCr8gKECoQr6nkJpFXSrY4HVEnuzk3VN2YZfWTnemph1xSaMHe5Y8ZmNSqku2), then sold back with the SELL side: 0.864393 USDY → 0.996797 USDC (https://solscan.io/tx/3ipwxe98AYFBjertD4nyBW5Zi686cdziwSFwHcdF3mRtkE649owPuN54cf2pJUUQdaDCo13M9UouhPPgPCZ4ZLe3).
 
 ## Design and demo
 - A tabbed terminal that opens on the most actionable view (Executable Edge), with a sticky swap simulator.

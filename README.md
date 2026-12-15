@@ -75,8 +75,8 @@ If a data source is unreachable, the app still serves every page. It shows which
 | **Usefulness**: a real problem for a specific user. Would someone use it next week? | A pre-trade check for anyone trading Solana tokenized stocks, gold or T-bill tokens: is the price rich or cheap, does the gap survive a swap at my size, what is the risk. It works every day: during US hours it shows hedgeable spreads, and on weekends and nights it shows the gap forecast. Alerts and MCP tools let it run without anyone watching. | Executable Edge tab; [The problem](#the-problem-and-who-has-it) |
 | **CoinGecko data at work**: the data drives the product, and it's used well. | CoinGecko is on both sides of every number. The reference price comes from `/coins/markets` (one call for 66 ids, `precision=full`). The Solana price, depth, volume, decimals and coin id come from CoinGecko's on-chain API, GeckoTerminal. History uses `market_chart` and on-chain OHLCV. The asset universe itself is built from CoinGecko categories and `/coins/list` platforms. Seven CoinGecko endpoints in all, with a source link on every row and "Data by CoinGecko API" under every table. | [How CoinGecko API is used](#how-coingecko-api-is-used) |
 | **Execution**: it works end to end, and a judge can run it from the README. | Six commands, no keys. The app degrades gracefully: with no key it uses the public tiers, and when a source fails the page still renders and names the failing source. 21 offline tests. Vercel config included. The MCP server installs from GitHub with one `uvx` command, verified on 15 Dec. | [Quickstart](#quickstart-for-judges-1-minute-no-keys) |
-| **Solana integration**: on-chain data, wallets, payments, programs, Actions or Blinks. | Solana DEX pools are the subject (Raydium, Orca, Meteora via GeckoTerminal). Jupiter routes price every trade. Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances. Phantom/Solflare sign keyless Jupiter swap transactions, proven by a [real mainnet swap](#proof-a-real-swap-on-mainnet). Every asset is a Solana Action / Blink. | [How Solana is used](#how-solana-is-used) |
-| **Design and demo**: clear UX and a clear 3-minute story. | A tabbed terminal that opens on the most actionable view, a sticky simulator, risk chips with plain-language tooltips and cost notes under every panel. The 3-minute story follows a trader's decision and ends with a real swap signed in Phantom. | [3-minute demo story](#3-minute-demo-story); [mainnet proof](#proof-a-real-swap-on-mainnet) |
+| **Solana integration**: on-chain data, wallets, payments, programs, Actions or Blinks. | Solana DEX pools are the subject (Raydium, Orca, Meteora via GeckoTerminal). Jupiter routes price every trade. Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances. Phantom/Solflare sign keyless Jupiter swap transactions, proven by a [real mainnet buy and sell](#proof-a-real-swap-on-mainnet-buy-and-sell). Every asset is a Solana Action / Blink. | [How Solana is used](#how-solana-is-used) |
+| **Design and demo**: clear UX and a clear 3-minute story. | A tabbed terminal that opens on the most actionable view, a sticky simulator, risk chips with plain-language tooltips and cost notes under every panel. The 3-minute story follows a trader's decision and ends with a real swap signed in Phantom. | [3-minute demo story](#3-minute-demo-story); [mainnet proof](#proof-a-real-swap-on-mainnet-buy-and-sell) |
 
 ## Track lens: are the numbers right, and is the risk handled?
 
@@ -103,7 +103,7 @@ If a data source is unreachable, the app still serves every page. It shows which
 | Custody | The server never sees a private key. It returns an unsigned transaction; the user's wallet signs it. Jupiter's simulation error stops the flow before the wallet opens. |
 | Advice | Signals are mechanical classifications, not advice. See the [disclaimer](#disclaimer), including issuer restrictions on xStocks. |
 
-### Proof: a real swap on mainnet
+### Proof: a real swap on mainnet (buy and sell)
 
 On **15 Dec 2026 at 07:31 UTC** a **1 USDC → 0.864393 USDY** swap was signed in the user's own wallet with the terminal and confirmed on Solana mainnet: [view on Solscan](https://solscan.io/tx/sJMSPp5zYjdDV18xdBt4qSgemJPCr8gKECoQr6nkJpFXSrY4HVEnuzk3VN2YZfWTnemph1xSaMHe5Y8ZmNSqku2) (slot 481,725,229).
 
@@ -111,6 +111,11 @@ On **15 Dec 2026 at 07:31 UTC** a **1 USDC → 0.864393 USDY** swap was signed i
 * It routed through the Orca USDY/USDC pool `AGXrswVD…`, the same pool the matrix shows for USDY.
 * The effective price was **$1.15688 per USDY**, against CoinGecko's $1.155372 in the 04:02 UTC capture earlier that day (+0.13%). The network fee was 5,452 lamports (about $0.0003).
 * The app never saw a private key: it returned an unsigned transaction, and the wallet signed and sent it.
+
+The same wallet then **sold it back** with the terminal's SELL side at **12:33 UTC**: **0.864393 USDY → 0.996797 USDC**, [view on Solscan](https://solscan.io/tx/3ipwxe98AYFBjertD4nyBW5Zi686cdziwSFwHcdF3mRtkE649owPuN54cf2pJUUQdaDCo13M9UouhPPgPCZ4ZLe3) (slot 481,808,626).
+
+* Effective sell price **$1.15318 per USDY**, through Jupiter's program and Orca Whirlpools, network fee 7,251 lamports.
+* The round trip cost **0.32%** of the 1 USDC (pool fees and spread on both legs), which matches what the Executable Edge panel warns about: a displayed premium is not free money.
 
 ## Eligibility checklist
 
@@ -409,7 +414,7 @@ Run the app yourself and every number is recomputed from live data.
 
 * **The reference is CoinGecko's aggregate price for the token, not the issuer's NAV or the stock's exchange quote.** See [What the premium measures](#what-the-premium-measures-and-what-it-doesnt).
 * **The free CoinGecko tier rate-limits the predictor and history** (about 24 calls per refresh). They fall back to on-chain anchors and say so; a Demo or Analyst key removes the issue.
-* **Wallet execution is tested with small sizes only.** One real mainnet swap was made with the terminal ([below](#proof-a-real-swap-on-mainnet)). Larger sizes go through the same code path, but start with $1–5.
+* **Wallet execution is tested with small sizes only.** A real mainnet buy and sell were made with the terminal ([below](#proof-a-real-swap-on-mainnet-buy-and-sell)). Larger sizes go through the same code path, but start with $1–5.
 * **The universe is a dated snapshot** (15 Dec 2026). Re-run `scripts/refresh_universe.py` to add new listings.
 * **The public Solana RPC is rate-limited.** Use your own RPC URL for heavy use.
 * **The predictor is a statistical forecast with a published backtest, not a guarantee.**
