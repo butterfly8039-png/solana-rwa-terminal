@@ -30,7 +30,7 @@ A judge can run it from the README in six commands, with no keys. The app degrad
 ## Design and demo
 - A tabbed terminal that opens on the most actionable view (Executable Edge), with a sticky swap simulator.
 - Risk chips with plain-language tooltips, and a cost note under every panel.
-- A 3-minute story that follows a trader's decision. It was recorded by our own Playwright script, which reads every number in the voiceover from the live screen.
+- A 3-minute story that follows a trader's decision and ends with a real swap signed in Phantom.
 
 ## Track lens: are the numbers right, and is the risk handled?
 **Numbers.**

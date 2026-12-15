@@ -76,7 +76,7 @@ If a data source is unreachable, the app still serves every page. It shows which
 | **CoinGecko data at work**: the data drives the product, and it's used well. | CoinGecko is on both sides of every number. The reference price comes from `/coins/markets` (one call for 66 ids, `precision=full`). The Solana price, depth, volume, decimals and coin id come from CoinGecko's on-chain API, GeckoTerminal. History uses `market_chart` and on-chain OHLCV. The asset universe itself is built from CoinGecko categories and `/coins/list` platforms. Seven CoinGecko endpoints in all, with a source link on every row and "Data by CoinGecko API" under every table. | [How CoinGecko API is used](#how-coingecko-api-is-used) |
 | **Execution**: it works end to end, and a judge can run it from the README. | Six commands, no keys. The app degrades gracefully: with no key it uses the public tiers, and when a source fails the page still renders and names the failing source. 19 offline tests. Vercel config included. The MCP server installs from GitHub with one `uvx` command, verified on 15 Dec. | [Quickstart](#quickstart-for-judges-1-minute-no-keys) |
 | **Solana integration**: on-chain data, wallets, payments, programs, Actions or Blinks. | Solana DEX pools are the subject (Raydium, Orca, Meteora via GeckoTerminal). Jupiter routes price every trade. Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances. Phantom/Solflare sign keyless Jupiter swap transactions, proven by a [real mainnet swap](#proof-a-real-swap-on-mainnet). Every asset is a Solana Action / Blink. | [How Solana is used](#how-solana-is-used) |
-| **Design and demo**: clear UX and a clear 3-minute story. | A tabbed terminal that opens on the most actionable view, a sticky simulator, risk chips with plain-language tooltips and cost notes under every panel. The 3-minute story follows a trader's decision, and a recorder films it with a voiceover read from the live screen. | [3-minute demo story](#3-minute-demo-story); [scripts/demo](scripts/demo/README.md) |
+| **Design and demo**: clear UX and a clear 3-minute story. | A tabbed terminal that opens on the most actionable view, a sticky simulator, risk chips with plain-language tooltips and cost notes under every panel. The 3-minute story follows a trader's decision and ends with a real swap signed in Phantom. | [3-minute demo story](#3-minute-demo-story); [mainnet proof](#proof-a-real-swap-on-mainnet) |
 
 ## Track lens: are the numbers right, and is the risk handled?
 
@@ -138,15 +138,6 @@ The story follows a trader's decision: *I see a premium. Is it real, can I trade
 | 1:45–2:15 | **Predictor**, **History** | "The weekend price called the open's direction *[hit]%* of the time, with less error than assuming no gap, and where it hasn't earned trust it says LOW. History shades closed hours." |
 | 2:15–2:40 | Simulator, **CONNECT WALLET** | "Price a real route, then sign it in Phantom, no API key. Swaps above 3% impact are refused." |
 | 2:40–3:00 | **API · MCP** install cards, Blink | "Any AI agent gets all of this through eight MCP tools, added in one command, and every asset is a Solana Blink." |
-
-**Record it automatically.** [`scripts/demo/record_demo.py`](scripts/demo/README.md) drives the running app with Playwright, writes each sentence from the numbers on screen at that moment, voices it with edge-tts, burns in subtitles and cuts a ~3-minute `demo.mp4` with ffmpeg. `narration.json` logs every value it read. The wallet-signing clip is your own screen recording, spliced in with `--wallet-clip`.
-
-**On Windows, double-click `scripts\demo\RECORD_DEMO.bat`** (drag your Phantom clip onto it to splice it in): it installs everything, starts the server, records and opens `demo-output\demo.mp4`. By hand:
-
-```bash
-pip install -r scripts/demo/requirements-demo.txt && python -m playwright install chromium
-python scripts/demo/record_demo.py --url http://localhost:8000          # needs ffmpeg on PATH
-```
 
 ---
 
@@ -443,8 +434,6 @@ rwa_terminal/data/universe.json Generated, cross-checked asset universe
 rwa_terminal/http_utils.py      Pooled httpx client, stale-while-revalidate cache
 rwa_terminal/static/index.html  Terminal UI (vanilla JS, no build step)
 scripts/refresh_universe.py     Rebuilds universe.json from CoinGecko + GeckoTerminal
-scripts/demo/record_demo.py     Automated demo-video recorder (Playwright + edge-tts + ffmpeg)
-scripts/demo/RECORD_DEMO.bat    One-click Windows wrapper (record_demo.ps1: install, serve, record)
 tests/                          19 offline tests
 ```
 
@@ -459,7 +448,7 @@ This is a **brand-new, standalone project written from scratch during the hackat
 * Alerts: desktop notifications, REST and MCP.
 * Keyless wallet execution with an impact guard, and Solana Actions / Blinks.
 * The MCP server: eight tools over HTTP and stdio, installable with `uvx` from GitHub, with one-click links for Cursor and VS Code.
-* The terminal UI, the automated demo recorder, Vercel config, tests and this README.
+* The terminal UI, Vercel config, tests and this README.
 
 ## Disclaimer
 

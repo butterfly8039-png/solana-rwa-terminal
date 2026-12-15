@@ -7,7 +7,5 @@ venv/
 .vercel/
 .DS_Store
 
-# demo recorder output
-demo-output/
 build/
 *.egg-info/
