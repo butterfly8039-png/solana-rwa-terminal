@@ -1,6 +1,6 @@
 """Premium / discount alerts on the live spread matrix.
 
-An alert fires when an asset's NAV spread is at or beyond ``threshold_pct`` in
+An alert fires when an asset's DEX premium (vs CoinGecko) is at or beyond ``threshold_pct`` in
 either direction. Each alert carries the same risk flags as the matrix, so a
 +2% "premium" in a $4k pool is reported as an alert *with* ``THIN_LIQUIDITY``
 and a HIGH risk level instead of being hidden or presented as an opportunity.

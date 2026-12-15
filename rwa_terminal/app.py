@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,13 +25,35 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # Warm the slow analytics in the background so the first visitor doesn't wait on a cold backtest.
+    warm = asyncio.create_task(_warm_up())
     yield
+    warm.cancel()
     await close_client()
+
+
+async def _warm_up() -> None:
+    await asyncio.sleep(1)
+    for job in (predictor.predict_open, lambda: history.spread_history("NVDAx", 7)):
+        try:
+            await job()
+        except Exception as exc:  # warm-up is best effort
+            logging.getLogger("rwa_terminal").info("warm-up skipped: %s", exc)
+
+
+# Shared CDN caching (Vercel honours s-maxage): one backtest serves every visitor.
+CDN_CACHE = {
+    "/api/predictor": "public, s-maxage=300, stale-while-revalidate=1800",
+    "/api/history/": "public, s-maxage=600, stale-while-revalidate=3600",
+    "/api/arbitrage": "public, s-maxage=30, stale-while-revalidate=120",
+    "/api/spreads": "public, s-maxage=20, stale-while-revalidate=60",
+    "/api/alerts": "public, s-maxage=20, stale-while-revalidate=60",
+}
 
 
 app = FastAPI(
     title="xStocks & RWA Spread Terminal",
-    description="Solana tokenized stocks & RWA NAV-spread terminal powered by CoinGecko, GeckoTerminal, Jupiter and Solana RPC.",
+    description="Solana tokenized stocks & RWA DEX-premium terminal powered by CoinGecko, GeckoTerminal, Jupiter and Solana RPC.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -41,6 +64,17 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Mcp-Session-Id"],
 )
+
+
+@app.middleware("http")
+async def cdn_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.method == "GET" and response.status_code == 200:
+        for prefix, value in CDN_CACHE.items():
+            if request.url.path.startswith(prefix):
+                response.headers.setdefault("Cache-Control", value)
+                break
+    return response
 
 
 @app.exception_handler(UpstreamError)
@@ -152,7 +186,7 @@ async def spread_history(identifier: str, days: int = Query(7, ge=1, le=30)):
 
 @app.get("/api/alerts")
 async def premium_alerts(
-    threshold_pct: float = Query(0.5, gt=0, le=50, description="Alert when |NAV spread| >= this"),
+    threshold_pct: float = Query(0.5, gt=0, le=50, description="Alert when |DEX premium vs CoinGecko| >= this"),
     min_liquidity_usd: float = Query(0, ge=0, description="Ignore pools shallower than this"),
     include_high_risk: bool = Query(True, description="Include WATCH alerts on thin / stale / unpriced rows"),
 ):
@@ -191,7 +225,7 @@ async def swap_transaction(body: SwapTxRequest):
 
 ACTION_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0b0e14"/>
 <path d="M96 352 L192 256 L272 304 L416 160" fill="none" stroke="#f5a524" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M96 400 H416" stroke="#3a4152" stroke-width="12"/><text x="256" y="112" fill="#e6e8ee" font-family="monospace" font-size="56" text-anchor="middle">xSTOCK NAV</text></svg>"""
+<path d="M96 400 H416" stroke="#3a4152" stroke-width="12"/><text x="256" y="112" fill="#e6e8ee" font-family="monospace" font-size="56" text-anchor="middle">xSTOCK PREM</text></svg>"""
 
 
 @app.get("/icon.svg", include_in_schema=False)

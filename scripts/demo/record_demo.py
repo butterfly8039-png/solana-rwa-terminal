@@ -107,6 +107,13 @@ async def hl(page: Page, selector: str | None) -> None:
     await page.evaluate("(s) => window.__demo && window.__demo.hl(s)", selector)
 
 
+async def tab(page: Page, name: str) -> None:
+    """Open one of the terminal's tabs (edge, matrix, alerts, predictor, history, api)."""
+    await page.click(f"#tabs button[data-tab='{name}']")
+    await page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
+    await page.wait_for_timeout(600)
+
+
 async def scroll_to(page: Page, selector: str, block: str = "start") -> None:
     await page.evaluate(
         "([s, b]) => { const e = document.querySelector(s); if (e) e.scrollIntoView({behavior: 'smooth', block: b}); }",
@@ -256,7 +263,7 @@ async def intro_perform(page: Page) -> None:
 
 async def matrix_prepare(page: Page) -> None:
     await hl(page, None)
-    await page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
+    await tab(page, "matrix")
     await page.wait_for_selector("#matrix-body tr[data-mint]", timeout=90_000)
     await page.wait_for_timeout(600)
 
@@ -275,7 +282,8 @@ def matrix_text(d: dict) -> str:
     priced = [r for r in rows if r.get("s") is not None]
     thr = d.get("threshold") or 0.5
     parts = [
-        "The matrix compares each asset's Solana DEX price from GeckoTerminal with CoinGecko's reference price."
+        "The spread matrix compares each token's Solana DEX price from GeckoTerminal with CoinGecko's price for "
+        "the same token, aggregated across all its venues."
     ]
     thin_said = False
     if priced:
@@ -315,7 +323,7 @@ async def matrix_perform(page: Page) -> None:
 
 async def alerts_prepare(page: Page) -> None:
     await hl(page, None)
-    await scroll_to(page, "#alerts-panel", "center")
+    await tab(page, "alerts")
     await page.wait_for_function("!document.querySelector('#al-body .skeleton')", timeout=90_000)
 
 
@@ -361,7 +369,7 @@ async def alerts_perform(page: Page) -> None:
 def _arb_prepare(size_label: str) -> Action:
     async def prepare(page: Page) -> None:
         await hl(page, None)
-        await scroll_to(page, "#arb-panel", "start")
+        await tab(page, "edge")
         btn = page.locator("#arb-sizes button", has_text=size_label).first
         if "on" not in ((await btn.get_attribute("class")) or ""):
             await btn.click()
@@ -413,7 +421,7 @@ def _arb_text(first: bool, size_words: str) -> Callable[[dict], str]:
             if fakes:
                 f = fakes[0]
                 parts.append(
-                    f"{speak_ticker(f['t'])} looked {say_pct(spreads[f['t']], signed=False)} rich on the matrix, but nets "
+                    f"{speak_ticker(f['t'])} shows a {say_pct(spreads[f['t']], signed=False)} premium, but nets "
                     f"{say_bps(num(f['net']))} once you actually trade it."
                 )
         else:
@@ -439,7 +447,7 @@ async def arb_perform(page: Page) -> None:
 
 async def pred_prepare(page: Page) -> None:
     await hl(page, None)
-    await scroll_to(page, "#predictor-panel", "start")
+    await tab(page, "predictor")
     await page.wait_for_selector("#pred-body tr td.num", timeout=180_000)
     await page.wait_for_timeout(500)
 
@@ -458,7 +466,7 @@ async def pred_read(page: Page) -> dict:
 def pred_text(d: dict) -> str:
     s = (
         "While Wall Street is closed, on-chain trading is the only price discovery. The predictor turns it into a "
-        "forecast of the next open, backtested against CoinGecko."
+        "forecast of where each token trades after the next US open, backtested against CoinGecko."
     )
     n, hit, mae, naive = num(d.get("n")), num(d.get("hit")), num(d.get("mae")), num(d.get("naive"))
     if n and hit is not None:
@@ -489,7 +497,7 @@ async def pred_perform(page: Page) -> None:
 
 async def hist_prepare(page: Page) -> None:
     await hl(page, None)
-    await scroll_to(page, "#history-panel", "start")
+    await tab(page, "history")
     await page.wait_for_selector("#hist-svg path", timeout=180_000)
     await page.wait_for_timeout(500)
 
@@ -540,7 +548,7 @@ async def hist_perform(page: Page) -> None:
 async def sim_prepare(page: Page) -> None:
     await hl(page, None)
     await page.mouse.move(VIEW_W - 50, 100)
-    await scroll_to(page, "#simulator", "start")
+    await page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
     await page.select_option("#sim-asset", value="Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh")  # NVDAx (verified mint)
     await page.locator("#size-chips button", has_text="2,500").click()
     await page.click("#sim-run")
@@ -588,7 +596,7 @@ async def sim_perform(page: Page) -> None:
 
 async def mcp_prepare(page: Page) -> None:
     await hl(page, None)
-    await scroll_to(page, "#mcp-panel", "start")
+    await tab(page, "api")
 
 
 async def mcp_read(page: Page) -> dict:
@@ -634,19 +642,28 @@ def outro_text(_: dict) -> str:
     )
 
 
-def build_scenes() -> list[Scene]:
-    return [
-        Scene("intro", "", intro_prepare, intro_read, intro_text, intro_perform),
-        Scene("matrix", "SPREAD MATRIX", matrix_prepare, matrix_read, matrix_text, matrix_perform),
-        Scene("alerts", "ALERTS", alerts_prepare, alerts_read, alerts_text, alerts_perform),
-        Scene("arb_2500", "EXECUTABLE EDGE", _arb_prepare("2,500"), arb_read, _arb_text(True, "2,500 dollars"), arb_perform),
-        Scene("arb_10000", "EXECUTABLE EDGE", _arb_prepare("10,000"), arb_read, _arb_text(False, "10,000 dollars"), arb_perform),
-        Scene("predictor", "NEXT-OPEN PREDICTOR", pred_prepare, pred_read, pred_text, pred_perform),
-        Scene("history", "SPREAD HISTORY", hist_prepare, hist_read, hist_text, hist_perform),
-        Scene("simulator", "JUPITER + WALLET", sim_prepare, sim_read, sim_text, sim_perform),
-        Scene("agents", "MCP + BLINKS", mcp_prepare, mcp_read, mcp_text, mcp_perform),
-        Scene("outro", "", outro_prepare, _empty, outro_text, _noop),
-    ]
+SCENE_ORDER = {
+    # Trading track: lead with what a trader can execute.
+    "trading": ["intro", "arb_2500", "arb_10000", "matrix", "alerts", "predictor", "history", "simulator", "agents", "outro"],
+    # Analytics track: lead with what a reader studies.
+    "analytics": ["intro", "matrix", "history", "predictor", "alerts", "arb_2500", "arb_10000", "simulator", "agents", "outro"],
+}
+
+
+def build_scenes(order: str = "trading") -> list[Scene]:
+    scenes = {
+        "intro": Scene("intro", "", intro_prepare, intro_read, intro_text, intro_perform),
+        "matrix": Scene("matrix", "SPREAD MATRIX", matrix_prepare, matrix_read, matrix_text, matrix_perform),
+        "alerts": Scene("alerts", "ALERTS", alerts_prepare, alerts_read, alerts_text, alerts_perform),
+        "arb_2500": Scene("arb_2500", "EXECUTABLE EDGE", _arb_prepare("2,500"), arb_read, _arb_text(True, "2,500 dollars"), arb_perform),
+        "arb_10000": Scene("arb_10000", "EXECUTABLE EDGE", _arb_prepare("10,000"), arb_read, _arb_text(False, "10,000 dollars"), arb_perform),
+        "predictor": Scene("predictor", "NEXT-OPEN PREDICTOR", pred_prepare, pred_read, pred_text, pred_perform),
+        "history": Scene("history", "SPREAD HISTORY", hist_prepare, hist_read, hist_text, hist_perform),
+        "simulator": Scene("simulator", "JUPITER + WALLET", sim_prepare, sim_read, sim_text, sim_perform),
+        "agents": Scene("agents", "MCP + BLINKS", mcp_prepare, mcp_read, mcp_text, mcp_perform),
+        "outro": Scene("outro", "", outro_prepare, _empty, outro_text, _noop),
+    }
+    return [scenes[k] for k in SCENE_ORDER[order]]
 
 
 # --------------------------------------------------------------------------- audio
@@ -741,7 +758,7 @@ async def record(args: argparse.Namespace) -> None:
     out_dir = Path(args.out).resolve()
     work = out_dir / "work"
     work.mkdir(parents=True, exist_ok=True)
-    scenes = build_scenes()
+    scenes = build_scenes(args.order)
     if args.only:
         keep = set(args.only.split(","))
         scenes = [s for s in scenes if s.key in keep]
@@ -766,7 +783,7 @@ async def record(args: argparse.Namespace) -> None:
             await page.clock.install(time=datetime.fromisoformat(args.fake_time.replace("Z", "+00:00")))
         print(f"Opening {args.url} ...")
         await page.goto(args.url, wait_until="domcontentloaded")
-        await page.wait_for_selector("#matrix-body tr[data-mint]", timeout=120_000)
+        await page.wait_for_function("typeof state !== 'undefined' && state.rows.length > 0", timeout=120_000)
         await overlay(page)
         await page.mouse.move(VIEW_W / 2, VIEW_H / 2)
 
@@ -839,6 +856,7 @@ def main() -> None:
     ap.add_argument("--rate", default="+6%", help="Speaking rate for edge-tts, e.g. +8%% to shorten the video")
     ap.add_argument("--tts", choices=("edge", "silent"), default="edge", help="'silent' = dry run without a voice")
     ap.add_argument("--wallet-clip", help="Your own screen recording of the Phantom signing, spliced in after the simulator")
+    ap.add_argument("--order", choices=tuple(SCENE_ORDER), default="trading", help="Scene order for the track you enter")
     ap.add_argument("--only", help="Comma-separated scene keys to record (for quick tests)")
     ap.add_argument("--browser-path", help="Use an installed Chrome/Chromium instead of Playwright's download")
     ap.add_argument("--headed", action="store_true", help="Show the browser while recording")

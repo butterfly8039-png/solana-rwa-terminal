@@ -52,7 +52,7 @@ async def fetch_onchain_hourly(pool: str, mint: str, hours: int) -> list[dict]:
         out.sort(key=lambda x: x["t"])
         return out
 
-    return await cache.get_or_set(f"hist:gt:{pool}:{mint}:{hours}", HISTORY_TTL, _load)
+    return await cache.get_or_set(f"hist:gt:{pool}:{mint}:{hours}", HISTORY_TTL, _load, swr=True)
 
 
 async def fetch_reference_hourly(coin_id: str, days: int) -> Series:
@@ -69,7 +69,7 @@ async def fetch_reference_hourly(coin_id: str, days: int) -> Series:
         pts.sort()
         return pts
 
-    return await cache.get_or_set(f"hist:cg:{coin_id}:{days}", HISTORY_TTL, _load)
+    return await cache.get_or_set(f"hist:cg:{coin_id}:{days}", HISTORY_TTL, _load, swr=True)
 
 
 def value_at(series: Series, t: int, tolerance: int = 2400) -> float | None:
@@ -123,7 +123,7 @@ async def load_aligned(asset: Asset, row: dict, days: int) -> dict[str, Any]:
 
 
 async def spread_history(identifier: str, days: int = 7) -> dict[str, Any]:
-    """Hourly NAV spread (on-chain close vs CoinGecko reference), tagged with the NYSE session."""
+    """Hourly DEX premium (on-chain close vs CoinGecko reference), tagged with the NYSE session."""
     days = max(1, min(int(days), MAX_DAYS))
     asset, row = await resolve_asset(identifier)
     data = await load_aligned(asset, row, days)

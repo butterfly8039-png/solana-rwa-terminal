@@ -82,13 +82,28 @@ class TTLCache:
     def __init__(self) -> None:
         self._data: dict[str, tuple[float, Any]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._tasks: set[asyncio.Task] = set()
 
-    async def get_or_set(self, key: str, ttl: float, factory: Callable[[], Awaitable[Any]]) -> Any:
+    async def get_or_set(
+        self, key: str, ttl: float, factory: Callable[[], Awaitable[Any]], swr: bool = False
+    ) -> Any:
+        """Return a cached value, computing it at most once at a time per key.
+
+        With ``swr`` (stale-while-revalidate), an expired value that is less than
+        ``max_stale_seconds`` old is returned immediately and refreshed in the
+        background, so slow analytics never show an empty screen after the first load.
+        """
         now = time.monotonic()
         hit = self._data.get(key)
         if hit and hit[0] > now:
             return hit[1]
         lock = self._locks.setdefault(key, asyncio.Lock())
+        if swr and hit and now - hit[0] < self.max_stale_seconds:
+            if not lock.locked():
+                task = asyncio.create_task(self._refresh(key, ttl, factory, lock))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+            return hit[1]
         async with lock:
             hit = self._data.get(key)
             if hit and hit[0] > time.monotonic():
@@ -103,6 +118,15 @@ class TTLCache:
                 raise
             self._data[key] = (time.monotonic() + ttl, value)
             return value
+
+    async def _refresh(self, key: str, ttl: float, factory: Callable[[], Awaitable[Any]], lock: asyncio.Lock) -> None:
+        async with lock:
+            try:
+                value = await factory()
+            except Exception as exc:  # keep serving the stale value
+                log.warning("background refresh of %s failed: %s", key, exc)
+                return
+            self._data[key] = (time.monotonic() + ttl, value)
 
     def clear(self) -> None:
         self._data.clear()

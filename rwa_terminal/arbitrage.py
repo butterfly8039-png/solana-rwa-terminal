@@ -1,4 +1,4 @@
-"""Executable arbitrage edge: does a NAV spread survive real execution at a given size?
+"""Executable arbitrage edge: does a DEX premium survive real execution at a given size?
 
 For every asset, two live Jupiter quotes are taken at the same USDC notional:
 

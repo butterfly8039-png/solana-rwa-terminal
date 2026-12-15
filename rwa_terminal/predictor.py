@@ -28,6 +28,7 @@ from .history import Series, load_aligned, value_at
 from .http_utils import UpstreamError, cache
 
 BACKTEST_DAYS = 30
+PREDICTOR_TTL = 600.0  # recomputed in the background at most every 10 min
 PRED_TIME = time(9, 0)     # hour end of the last full pre-market hour
 ACTUAL_TIME = time(10, 0)  # first full hour of the regular session
 MIN_MOVE_FOR_DIRECTION = 0.10  # %, gaps smaller than this are not scored for direction
@@ -156,10 +157,13 @@ async def predict_asset(asset: Asset, row: dict, now: datetime) -> dict[str, Any
 
 
 async def predict_open(now: datetime | None = None) -> dict[str, Any]:
-    now = now or datetime.now(timezone.utc)
-    key = "predictor:" + now.strftime("%Y%m%d%H") + str(now.minute // 5)
+    # Live calls share one key and are served stale-while-revalidate; an explicit ``now`` (tests,
+    # replays) gets its own key so it never reuses a live result.
+    key = "predictor:live" if now is None else "predictor:" + now.isoformat()
+    fixed_now = now
 
     async def _load():
+        now = fixed_now or datetime.now(timezone.utc)  # a background refresh must use the time it runs
         matrix = await se.build_spread_matrix(now)
         rows = {r["mint"]: r for r in matrix["rows"]}
         results = await asyncio.gather(*(predict_asset(a, rows[a.mint], now) for a in ASSETS))
@@ -186,4 +190,4 @@ async def predict_open(now: datetime | None = None) -> dict[str, Any]:
             "method": __doc__.strip(),
         }
 
-    return await cache.get_or_set(key, 300.0, _load)
+    return await cache.get_or_set(key, PREDICTOR_TTL, _load, swr=True)

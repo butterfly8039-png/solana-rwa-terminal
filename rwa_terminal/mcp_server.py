@@ -30,13 +30,16 @@ _TICKERS = ", ".join(a.ticker for a in ASSETS)
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_tokenized_stock_spreads",
-        "title": "Tokenized stock & RWA NAV spreads",
+        "title": "Tokenized stock & RWA DEX premiums vs CoinGecko",
         "description": (
-            "Live NAV spread matrix for Solana tokenized equities and RWAs "
+            "Live matrix of DEX premiums for Solana tokenized equities and RWAs "
             f"({_TICKERS}). For each asset returns the Solana DEX price (GeckoTerminal), "
-            "the CoinGecko reference price, nav_spread_pct (+ premium / - discount), pool liquidity, "
+            "the CoinGecko reference price, nav_spread_pct (+ premium / - discount; same value as dex_premium_pct), pool liquidity, "
             "24h volume, trade_signal (DISCOUNT_BUY / FAIR_VALUE / PREMIUM_OVERPRICED) and source URLs, "
-            "plus the current US market session status."
+            "plus the current US market session status. Definition: premium = (Solana DEX price - CoinGecko "
+            "aggregate price of the same token) / CoinGecko. CoinGecko aggregates the token across all its CEX and "
+            "DEX venues, so this is a fair-value proxy, not the issuer's NAV and not the stock's exchange price. "
+            "The field keeps the legacy name nav_spread_pct for compatibility."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
@@ -80,7 +83,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_arbitrage_edges",
         "title": "Executable arbitrage edge ranking",
         "description": (
-            "Rank tokenized stocks/RWAs by the NAV spread that survives execution: live Jupiter buy and sell "
+            "Rank tokenized stocks/RWAs by the DEX premium that survives execution: live Jupiter buy and sell "
             "quotes at the given USDC size (pool fees and price impact included), minus Solana network fee and "
             "a hedge cost for the reference leg. Returns best direction, net edge in bps, USD profit and status "
             "(ACTIONABLE / ACTIONABLE_UNHEDGED_HOURS / NO_EDGE)."
@@ -97,9 +100,9 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_spread_history",
-        "title": "Hourly NAV spread history by market session",
+        "title": "Hourly DEX premium history by market session",
         "description": (
-            "Hourly NAV spread of one asset (GeckoTerminal pool close vs CoinGecko reference) over 1-30 days, "
+            "Hourly DEX premium of one asset (GeckoTerminal pool close vs CoinGecko reference) over 1-30 days, "
             "each hour tagged open/closed by the NYSE calendar, with stats on how much spreads widen when "
             "the US market is closed."
         ),
@@ -118,7 +121,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_premium_alerts",
         "title": "Premium / discount alerts with risk flags",
         "description": (
-            "Assets whose NAV spread vs CoinGecko is at or beyond threshold_pct (either direction), ranked by "
+            "Assets whose DEX premium vs CoinGecko is at or beyond threshold_pct (either direction), ranked by "
             "severity. Every alert carries risk_level and risk_flags (THIN_LIQUIDITY, LOW_VOLUME, STALE_REFERENCE, "
             "UNDERLYING_CLOSED, NO_REFERENCE). Severity WATCH means the spread is real on screen but not tradeable "
             "as displayed. Poll it to alert a user."

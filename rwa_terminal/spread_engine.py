@@ -1,4 +1,4 @@
-"""Deterministic NAV-spread signals for Solana tokenized stocks and RWAs.
+"""Deterministic DEX-premium signals for Solana tokenized stocks and RWAs.
 
 * ``nav_spread_pct``  = (Solana DEX price - CoinGecko reference) / reference * 100
 * ``trade_signal``    = DISCOUNT_BUY (<= -0.5%) | FAIR_VALUE | PREMIUM_OVERPRICED (>= +0.5%)
@@ -271,7 +271,8 @@ async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
                 "reference_price_usd": ref_price,
                 "reference_change_24h_pct": ref_change,
                 "reference_last_updated": ref_updated,
-                "nav_spread_pct": spread,
+                "nav_spread_pct": spread,  # legacy name; see dex_premium_pct
+                "dex_premium_pct": spread,
                 "trade_signal": classify_signal(spread),
                 "liquidity_usd": (tok or {}).get("liquidity_usd"),
                 "thin_liquidity": ((tok or {}).get("liquidity_usd") or 0) < THIN_LIQUIDITY_USD,

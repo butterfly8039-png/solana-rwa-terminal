@@ -1,4 +1,4 @@
-"""Solana Actions (Blinks): "Buy <xStock> with USDC", annotated with the live NAV spread.
+"""Solana Actions (Blinks): "Buy <xStock> with USDC", annotated with the live DEX premium vs CoinGecko.
 
 Spec: GET returns an ``ActionGetResponse`` (icon, title, description, label,
 links.actions); POST with ``{"account": <base58>}`` returns
@@ -56,13 +56,13 @@ async def get_action(identifier: str, request: Request) -> dict[str, Any]:
         spread = row["nav_spread_pct"]
         risk = ", ".join(row.get("risk_flags") or []) or "none"
         desc = (
-            f"{asset.underlying} on Solana. Live NAV spread {spread:+.2f}% vs CoinGecko "
+            f"{asset.underlying} on Solana. DEX premium {spread:+.2f}% vs CoinGecko "
             f"(DEX ${row['dex_price_usd']:,.4f} / ref ${row['reference_price_usd']:,.4f}), signal {row['trade_signal']}. "
             f"Pool depth ${row.get('liquidity_usd') or 0:,.0f}. Risk: {risk}. "
             f"Routed by Jupiter; swaps with >3% price impact are refused."
         )
     else:
-        desc = f"{asset.underlying} on Solana, routed by Jupiter. Live NAV spread unavailable right now."
+        desc = f"{asset.underlying} on Solana, routed by Jupiter. Live DEX premium unavailable right now."
     href = f"/api/actions/buy/{asset.ticker}"
     return {
         "type": "action",

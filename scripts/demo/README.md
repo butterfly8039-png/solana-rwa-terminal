@@ -37,6 +37,7 @@ Useful options:
 | `--voice en-US-AriaNeural` | Another voice (`edge-tts --list-voices` lists them) |
 | `--rate +12%` | Faster speech if the video runs over 3:00 |
 | `--headed` | Watch the browser while it records |
+| `--order analytics` | Open with the matrix, history and predictor (Analytics track) instead of the executable edge (Trading track, default) |
 | `--only intro,matrix` | Record only some scenes, for a quick check |
 | `--tts silent` | Dry run without a voice (silent audio, same timing logic) |
 | `--browser-path "C:\Program Files\Google\Chrome\Application\chrome.exe"` | Use your installed Chrome |
@@ -58,12 +59,14 @@ Without a clip, the simulator scene describes the signing feature but does not c
 
 ## Scene script
 
+The default `--order trading` plays: intro, executable edge ($2,500 then $10,000), matrix, alerts, predictor, history, simulator, agents, outro. `--order analytics` opens with the matrix, history and predictor instead. Table rows below are listed by scene, not by play order.
+
 The wording below is the template; bracketed values are read from the page at recording time.
 
 | # | Scene | On screen | Narration (template) |
 |---|---|---|---|
 | 1 | Intro | Title card, then session clock and fee banner | Tokenized stocks trade 24/7 on Solana but Wall Street is open ~30% of the week; on-chain prices drift; this terminal measures the gap. "The US market is [open/closed] right now." |
-| 2 | Spread matrix | Cursor across DEX, CoinGecko and NAV spread columns, risk chips, source links | "The widest gap on a liquid pool is [ticker] at [spread]." If a thin pool is beyond the band: "[ticker] shows [spread] but its pool holds only [depth], so it is flagged thin." |
+| 2 | Spread matrix | Cursor across DEX, CoinGecko and DEX premium columns, risk chips, source links | "The widest gap on a liquid pool is [ticker] at [spread]." If a thin pool is beyond the band: "[ticker] shows [spread] but its pool holds only [depth], so it is flagged thin." |
 | 3 | Alerts | Threshold, alert rows, desktop-alert button | "[n] assets are beyond [threshold]. [tickers] are only on watch." |
 | 4 | Executable edge, $2,500 | Net-edge column, cost note | Two live Jupiter quotes per asset, net of fees. "[k] of [n] keep a positive edge, led by [ticker] at [bps]." "[ticker] looked [spread] rich but nets [bps]." |
 | 5 | Executable edge, $10,000 | Same table at the larger size | "At 10,000 dollars, [k] of [n] keep a positive edge. Size changes the answer." |
