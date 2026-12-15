@@ -75,7 +75,7 @@ If a data source is unreachable, the app still serves every page. It shows which
 | **Usefulness**: a real problem for a specific user. Would someone use it next week? | A pre-trade check for anyone trading Solana tokenized stocks, gold or T-bill tokens: is the price rich or cheap, does the gap survive a swap at my size, what is the risk. It works every day: during US hours it shows hedgeable spreads, and on weekends and nights it shows the gap forecast. Alerts and MCP tools let it run without anyone watching. | Executable Edge tab; [The problem](#the-problem-and-who-has-it) |
 | **CoinGecko data at work**: the data drives the product, and it's used well. | CoinGecko is on both sides of every number. The reference price comes from `/coins/markets` (one call for 66 ids, `precision=full`). The Solana price, depth, volume, decimals and coin id come from CoinGecko's on-chain API, GeckoTerminal. History uses `market_chart` and on-chain OHLCV. The asset universe itself is built from CoinGecko categories and `/coins/list` platforms. Seven CoinGecko endpoints in all, with a source link on every row and "Data by CoinGecko API" under every table. | [How CoinGecko API is used](#how-coingecko-api-is-used) |
 | **Execution**: it works end to end, and a judge can run it from the README. | Six commands, no keys. The app degrades gracefully: with no key it uses the public tiers, and when a source fails the page still renders and names the failing source. 19 offline tests. Vercel config included. The MCP server installs from GitHub with one `uvx` command, verified on 15 Dec. | [Quickstart](#quickstart-for-judges-1-minute-no-keys) |
-| **Solana integration**: on-chain data, wallets, payments, programs, Actions or Blinks. | Solana DEX pools are the subject (Raydium, Orca, Meteora via GeckoTerminal). Jupiter routes price every trade. Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances. Phantom/Solflare sign keyless Jupiter swap transactions. Every asset is a Solana Action / Blink. | [How Solana is used](#how-solana-is-used) |
+| **Solana integration**: on-chain data, wallets, payments, programs, Actions or Blinks. | Solana DEX pools are the subject (Raydium, Orca, Meteora via GeckoTerminal). Jupiter routes price every trade. Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances. Phantom/Solflare sign keyless Jupiter swap transactions, proven by a [real mainnet swap](#proof-a-real-swap-on-mainnet). Every asset is a Solana Action / Blink. | [How Solana is used](#how-solana-is-used) |
 | **Design and demo**: clear UX and a clear 3-minute story. | A tabbed terminal that opens on the most actionable view, a sticky simulator, risk chips with plain-language tooltips and cost notes under every panel. The 3-minute story follows a trader's decision, and a recorder films it with a voiceover read from the live screen. | [3-minute demo story](#3-minute-demo-story); [scripts/demo](scripts/demo/README.md) |
 
 ## Track lens: are the numbers right, and is the risk handled?
@@ -103,6 +103,15 @@ If a data source is unreachable, the app still serves every page. It shows which
 | Custody | The server never sees a private key. It returns an unsigned transaction; the user's wallet signs it. Jupiter's simulation error stops the flow before the wallet opens. |
 | Advice | Signals are mechanical classifications, not advice. See the [disclaimer](#disclaimer), including issuer restrictions on xStocks. |
 
+### Proof: a real swap on mainnet
+
+On **15 Dec 2026 at 07:31 UTC** a **1 USDC → 0.864393 USDY** swap was signed in the user's own wallet with the terminal and confirmed on Solana mainnet: [view on Solscan](https://solscan.io/tx/sJMSPp5zYjdDV18xdBt4qSgemJPCr8gKECoQr6nkJpFXSrY4HVEnuzk3VN2YZfWTnemph1xSaMHe5Y8ZmNSqku2) (slot 481,725,229).
+
+* The transaction went through Jupiter's program (`JUP6Lkb…`), with a compute-budget instruction and an associated-token-account creation for USDY, which is what `/swap/v1/swap` builds.
+* It routed through the Orca USDY/USDC pool `AGXrswVD…`, the same pool the matrix shows for USDY.
+* The effective price was **$1.15688 per USDY**, against CoinGecko's $1.155372 in the 04:02 UTC capture earlier that day (+0.13%). The network fee was 5,452 lamports (about $0.0003).
+* The app never saw a private key: it returned an unsigned transaction, and the wallet signed and sent it.
+
 ## Eligibility checklist
 
 | Rule | Status |
@@ -110,7 +119,7 @@ If a data source is unreachable, the app still serves every page. It shows which
 | Built during the hackathon | A new, standalone repository. The first commit is `c063cb2` on 14 Dec 2026, and every line was written between 1 and 15 Dec 2026. It shares no code with any earlier project. See [What was built](#what-was-built-1-15-december-2026). |
 | One project, one track | Entered in **Trading & Financial Markets** only. |
 | CoinGecko API data is core | Both sides of every number come from CoinGecko's REST and on-chain APIs. See [How CoinGecko API is used](#how-coingecko-api-is-used). |
-| Uses Solana | Solana on-chain pool data, Solana RPC, wallet connection with transaction signing (Phantom/Solflare), and Solana Actions / Blinks. |
+| Uses Solana | Solana on-chain pool data, Solana RPC, wallet connection with transaction signing (Phantom/Solflare, [real mainnet swap](https://solscan.io/tx/sJMSPp5zYjdDV18xdBt4qSgemJPCr8gKECoQr6nkJpFXSrY4HVEnuzk3VN2YZfWTnemph1xSaMHe5Y8ZmNSqku2)), and Solana Actions / Blinks. |
 | Never commit API keys | No keys in any commit. `git log -p` is scanned before every push, `.env` is git-ignored, and `/api/health` reports only whether a key is set. |
 | No fabricated results | Nothing in the README or screenshots is synthetic. See [How the numbers were produced](#screenshots-and-how-the-numbers-were-produced). |
 
@@ -131,6 +140,8 @@ The story follows a trader's decision: *I see a premium. Is it real, can I trade
 | 2:40–3:00 | **API · MCP** install cards, Blink | "Any AI agent gets all of this through eight MCP tools, added in one command, and every asset is a Solana Blink." |
 
 **Record it automatically.** [`scripts/demo/record_demo.py`](scripts/demo/README.md) drives the running app with Playwright, writes each sentence from the numbers on screen at that moment, voices it with edge-tts, burns in subtitles and cuts a ~3-minute `demo.mp4` with ffmpeg. `narration.json` logs every value it read. The wallet-signing clip is your own screen recording, spliced in with `--wallet-clip`.
+
+**On Windows, double-click `scripts\demo\RECORD_DEMO.bat`** (drag your Phantom clip onto it to splice it in): it installs everything, starts the server, records and opens `demo-output\demo.mp4`. By hand:
 
 ```bash
 pip install -r scripts/demo/requirements-demo.txt && python -m playwright install chromium
@@ -407,7 +418,7 @@ Run the app yourself and every number is recomputed from live data.
 
 * **The reference is CoinGecko's aggregate price for the token, not the issuer's NAV or the stock's exchange quote.** See [What the premium measures](#what-the-premium-measures-and-what-it-doesnt).
 * **The free CoinGecko tier rate-limits the predictor and history** (about 24 calls per refresh). They fall back to on-chain anchors and say so; a Demo or Analyst key removes the issue.
-* **Wallet signing has not been tested here with a funded wallet.** It was exercised with a mocked Phantom provider, and Jupiter's keyless swap endpoint was verified live (it returns a transaction with no simulation error). Test with $1–5 first.
+* **Wallet execution is tested with small sizes only.** One real mainnet swap was made with the terminal ([below](#proof-a-real-swap-on-mainnet)). Larger sizes go through the same code path, but start with $1–5.
 * **The universe is a dated snapshot** (15 Dec 2026). Re-run `scripts/refresh_universe.py` to add new listings.
 * **The public Solana RPC is rate-limited.** Use your own RPC URL for heavy use.
 * **The predictor is a statistical forecast with a published backtest, not a guarantee.**
@@ -433,6 +444,7 @@ rwa_terminal/http_utils.py      Pooled httpx client, stale-while-revalidate cach
 rwa_terminal/static/index.html  Terminal UI (vanilla JS, no build step)
 scripts/refresh_universe.py     Rebuilds universe.json from CoinGecko + GeckoTerminal
 scripts/demo/record_demo.py     Automated demo-video recorder (Playwright + edge-tts + ffmpeg)
+scripts/demo/RECORD_DEMO.bat    One-click Windows wrapper (record_demo.ps1: install, serve, record)
 tests/                          19 offline tests
 ```
 

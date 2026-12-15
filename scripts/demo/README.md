@@ -9,7 +9,38 @@ reads the values that are on screen, and only then writes and voices the sentenc
 missing, it falls back to generic wording. `narration.json` records every value it read and when, so
 you can show that the video matches the data.
 
-## Run it
+## One click (Windows)
+
+Double-click **`scripts\demo\RECORD_DEMO.bat`**. It finds Python 3.10+, makes a `.venv`, installs the
+requirements, installs ffmpeg with winget if it is missing, starts the terminal on port 8000, warms the
+data, records, stops the server and opens `demo-output\demo.mp4` in Explorer.
+
+To splice in your own Phantom signing clip, **drag the clip onto `RECORD_DEMO.bat`**.
+
+From PowerShell you can pass options (it also runs on macOS/Linux with `pwsh`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo\record_demo.ps1 -WalletClip C:\clips\phantom.mp4
+powershell -ExecutionPolicy Bypass -File scripts\demo\record_demo.ps1 -Rate "+15%" -SkipInstall
+powershell -ExecutionPolicy Bypass -File scripts\demo\record_demo.ps1 -Url https://your-app.vercel.app
+```
+
+| Option | Effect |
+|---|---|
+| `-WalletClip <file>` | Splice your Phantom recording in after the simulator scene |
+| `-Url <url>` | Record a running/deployed app instead of starting one |
+| `-Port 8000` | Port for the local server |
+| `-Rate "+15%"` / `-Voice <name>` | Voice speed and voice |
+| `-Order analytics` | Analytics-track scene order |
+| `-BrowserPath <exe>` | Use this Chrome/Edge (found automatically otherwise) |
+| `-Headed` | Watch the browser while it records |
+| `-SkipInstall` | Skip pip/ffmpeg checks on later runs |
+| `-Silent` | No voice (tests the pipeline offline) |
+
+The server log goes to `demo-output\server.log`. Put a CoinGecko Demo key in `.env` first if you have one:
+the script copies `.env.example` to `.env` and reminds you.
+
+## Run it by hand
 
 You need Python 3.10+, ffmpeg (Windows: `winget install Gyan.FFmpeg` · macOS: `brew install ffmpeg`)
 and an internet connection (live data and the voice service).
