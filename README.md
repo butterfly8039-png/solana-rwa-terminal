@@ -4,7 +4,7 @@
 
 Is a tokenized stock on Solana rich or cheap right now, does that gap survive a real swap at my size, and what is the risk? This terminal answers those three questions for **66 Solana tokenized stocks and RWAs**, using CoinGecko data for every price and Jupiter quotes for every trade.
 
-**▶ Demo video:** _add link_ · **Live app:** _add Vercel URL_ · **Deploy your own:** [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/butterfly8039-png/solana-rwa-terminal) · **Run locally:** [one minute, no keys](#quickstart-for-judges-1-minute-no-keys)
+**▶ Demo video:[** _add link_](https://youtu.be/LMG3qcSja8U) · **Live app:[** _add Vercel URL_](https://solana-rwa-terminal.vercel.app/#edge) · **Deploy your own:** [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/butterfly8039-png/solana-rwa-terminal) · **Run locally:** [one minute, no keys](#quickstart-for-judges-1-minute-no-keys)
 
 ![Terminal](docs/screenshots/terminal.png)
 
