@@ -99,6 +99,12 @@ OVERLAY_JS = r"""
 """
 
 
+def _run(cmd, **kw):
+    """subprocess.run with stdin closed, so a key pressed in the console never reaches ffmpeg's prompt."""
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    return subprocess.run(cmd, **kw)
+
+
 async def overlay(page: Page) -> None:
     await page.evaluate(OVERLAY_JS)
 
@@ -686,7 +692,7 @@ def build_scenes(order: str = "trading") -> list[Scene]:
 # --------------------------------------------------------------------------- audio
 
 def ffprobe_duration(path: Path) -> float:
-    out = subprocess.run(
+    out = _run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
         capture_output=True, text=True, check=True,
     )
@@ -700,8 +706,8 @@ async def tts(text: str, path: Path, voice: str, rate: str, engine: str) -> floa
         await edge_tts.Communicate(text, voice, rate=rate).save(str(path))
     else:  # silent placeholder, ~2.6 words per second, for dry runs
         secs = max(2.0, len(text.split()) / 2.6)
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{secs:.2f}", str(path)],
+        _run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{secs:.2f}", str(path)],
             check=True,
         )
     return ffprobe_duration(path)
@@ -742,8 +748,8 @@ SCALE = f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=lancz
 
 def cut_segment(raw: Path, start: float, end: float, audio: Path, out: Path) -> None:
     dur = end - start
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(raw), "-i", str(audio),
+    _run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(raw), "-i", str(audio),
          "-filter_complex", f"[0:v]{SCALE}[v];[1:a]apad,atrim=0:{dur:.3f}[a]", "-map", "[v]", "-map", "[a]",
          *VENC, *AENC, "-t", f"{dur:.3f}", str(out)],
         check=True,
@@ -752,21 +758,21 @@ def cut_segment(raw: Path, start: float, end: float, audio: Path, out: Path) -> 
 
 def normalise_clip(clip: Path, out: Path) -> None:
     has_audio = bool(
-        subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(clip)],
+        _run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(clip)],
                        capture_output=True, text=True).stdout.strip()
     )
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(clip)]
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(clip)]
     if has_audio:
         cmd += ["-filter_complex", f"[0:v]{SCALE}[v]", "-map", "[v]", "-map", "0:a:0"]
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-filter_complex", f"[0:v]{SCALE}[v]", "-map", "[v]", "-map", "1:a", "-shortest"]
-    subprocess.run(cmd + [*VENC, *AENC, str(out)], check=True)
+    _run(cmd + [*VENC, *AENC, str(out)], check=True)
 
 
 def concat(parts: list[Path], out: Path, workdir: Path) -> None:
     lst = workdir / "concat.txt"
     lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts), encoding="utf-8")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(out)], check=True)
+    _run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(out)], check=True)
 
 
 # --------------------------------------------------------------------------- main
