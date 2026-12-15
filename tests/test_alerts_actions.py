@@ -84,3 +84,41 @@ def test_wallet_balances_rejects_bad_owner_offline():
     client = TestClient(app)
     r = client.get("/api/wallet/not-a-wallet-address-0000000000000000")
     assert r.status_code == 400 and "public key" in r.json()["detail"]
+
+
+WALLET = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+
+
+def test_sell_side_validation_offline():
+    client = TestClient(app)
+    # sell needs a token amount, buy needs USDC
+    r = client.post("/api/swap-transaction", json={"asset": "NVDAx", "side": "sell", "usdc": 10, "user_public_key": WALLET})
+    assert r.status_code == 400 and "tokens" in r.json()["detail"]
+    assert client.get("/api/simulate?asset=NVDAx&side=sell").status_code == 400
+    assert client.get("/api/simulate?asset=NVDAx&side=short&tokens=1").status_code == 422
+    assert client.options("/api/actions/sell/NVDAx").status_code == 204
+    assert client.get("/api/actions/sell/FAKE").status_code == 404
+    assert client.post(f"/api/actions/sell/NVDAx?amount=5000000", json={"account": WALLET}).status_code == 400
+
+
+def test_sell_quote_math(monkeypatch):
+    import asyncio
+
+    seen = {}
+
+    async def fake_quote(input_mint, output_mint, amount, slippage_bps=50, taker=None):
+        seen.update(input=input_mint, output=output_mint, amount=amount)
+        return {"out_amount": 61_810_000, "other_amount_threshold": 61_500_000, "price_impact_pct": 0.02,
+                "route": ["Whirlpool"], "amm_keys": [], "source": "test"}
+
+    async def fake_decimals(mint):
+        return 8
+
+    monkeypatch.setattr(jup, "get_quote", fake_quote)
+    monkeypatch.setattr(jup, "get_mint_decimals", fake_decimals)
+    q = asyncio.run(jup.quote_asset_to_usdc("NVDAx", 0.5, 50))
+    asset = jup.find_asset("NVDAx")
+    assert seen == {"input": asset.mint, "output": jup.USDC_MINT, "amount": 50_000_000}
+    assert q["side"] == "sell" and q["tokens_in"] == 0.5 and q["usdc_out"] == 61.81 and q["min_usdc_out"] == 61.5
+    assert abs(q["effective_price_usd"] - 123.62) < 1e-9 and abs(q["worst_case_price_usd"] - 123.0) < 1e-9
+    assert q["jupiter_ui_url"].endswith(f"{asset.mint}-{jup.USDC_MINT}")

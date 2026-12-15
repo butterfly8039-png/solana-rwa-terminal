@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from . import coingecko_rwa as cg
 from . import jupiter_quote as jup
-from .config import ASSETS, Asset, find_asset, get_settings
+from .config import ASSETS, USDC_MINT, Asset, find_asset, get_settings
 from .http_utils import UpstreamError, to_float
 
 ET = ZoneInfo("America/New_York")
@@ -381,13 +381,35 @@ async def build_spread_matrix(now: datetime | None = None) -> dict[str, Any]:
     }
 
 
-async def simulate_swap(identifier: str, usdc_amount: float, slippage_bps: int = 50, taker: str | None = None) -> dict[str, Any]:
-    """Quote USDC -> asset on Jupiter and compare the fill to the CoinGecko reference."""
+async def simulate_swap(
+    identifier: str,
+    usdc_amount: float | None = None,
+    slippage_bps: int = 50,
+    taker: str | None = None,
+    side: str = "buy",
+    token_amount: float | None = None,
+) -> dict[str, Any]:
+    """Quote a swap on Jupiter and compare the fill to the CoinGecko reference.
+
+    ``side="buy"`` spends ``usdc_amount`` USDC on the asset; ``side="sell"``
+    sells ``token_amount`` tokens for USDC. Spreads are (fill - reference) /
+    reference either way, so a positive number means the buyer pays, or the
+    seller receives, more than CoinGecko's price.
+    """
     asset = find_asset(identifier)
     if asset is None:
         raise ValueError(f"Unknown tokenized asset: {identifier!r}. Use a ticker such as NVDAx or a verified mint.")
-
-    quote_task = jup.quote_usdc_to_asset(asset.mint, usdc_amount, slippage_bps, taker)
+    side = (side or "buy").lower()
+    if side not in ("buy", "sell"):
+        raise ValueError("side must be 'buy' or 'sell'")
+    if side == "buy":
+        if usdc_amount is None:
+            raise ValueError("usdc_amount is required to buy")
+        quote_task = jup.quote_usdc_to_asset(asset.mint, usdc_amount, slippage_bps, taker)
+    else:
+        if token_amount is None:
+            raise ValueError("token_amount is required to sell")
+        quote_task = jup.quote_asset_to_usdc(asset.mint, token_amount, slippage_bps, taker)
     matrix_task = build_spread_matrix()
     sol_task = cg.fetch_sol_price()
     quote, matrix, sol_price = await asyncio.gather(quote_task, matrix_task, sol_task, return_exceptions=True)
@@ -408,10 +430,12 @@ async def simulate_swap(identifier: str, usdc_amount: float, slippage_bps: int =
     dex = (row or {}).get("dex_price_usd")
 
     result: dict[str, Any] = {
+        "side": side,
         "asset": asset.ticker,
         "underlying": asset.underlying,
-        "output_mint": asset.mint,
-        "usdc_in": usdc_amount,
+        "asset_mint": asset.mint,
+        "input_mint": USDC_MINT if side == "buy" else asset.mint,
+        "output_mint": asset.mint if side == "buy" else USDC_MINT,
         "slippage_bps": slippage_bps,
         "reference_price_usd": ref,
         "dex_spot_price_usd": dex,
@@ -420,9 +444,46 @@ async def simulate_swap(identifier: str, usdc_amount: float, slippage_bps: int =
         "priority_fees": fees,
         "sources": (row or {}).get("sources") or cg.attribution_urls(asset.mint, None, None),
     }
+    if side == "buy":
+        result["usdc_in"] = usdc_amount
+    else:
+        result["tokens_in"] = token_amount
     if isinstance(quote, Exception):
         result.update({"quote_ok": False, "error": getattr(quote, "message", str(quote))})
         return result
+
+    eff = quote.get("effective_price_usd")
+    worst = quote.get("worst_case_price_usd")
+    fee_usd = (fees.get("estimate") or {}).get("total_fee_usd") or 0.0
+    if side == "buy":
+        all_in_price = ((usdc_amount + fee_usd) / quote["tokens_out"]) if quote.get("tokens_out") else None
+        amounts = {"tokens_out": quote.get("tokens_out"), "min_tokens_out": quote.get("min_tokens_out")}
+    else:
+        all_in_price = (quote["usdc_out"] - fee_usd) / token_amount
+        amounts = {"usdc_out": quote.get("usdc_out"), "min_usdc_out": quote.get("min_usdc_out")}
+    exec_spread = compute_nav_spread_pct(eff, ref)
+    net_spread = compute_nav_spread_pct(all_in_price, ref)
+    result.update(
+        {
+            "quote_ok": True,
+            "quote": {k: v for k, v in quote.items() if k != "transaction"},
+            "has_transaction": bool(quote.get("transaction")),
+            "transaction": quote.get("transaction"),
+            **amounts,
+            "effective_price_usd": eff,
+            "worst_case_price_usd": worst,
+            "all_in_price_usd": all_in_price,
+            "price_impact_pct": quote.get("price_impact_pct"),
+            "execution_spread_pct": exec_spread,
+            "worst_case_spread_pct": compute_nav_spread_pct(worst, ref),
+            "net_spread_after_costs_pct": net_spread,
+            "execution_signal": classify_signal(net_spread),
+            "route": quote.get("route"),
+            "quote_source": quote.get("source"),
+            "jupiter_ui_url": quote.get("jupiter_ui_url"),
+        }
+    )
+    return result
 
     eff = quote.get("effective_price_usd")
     worst = quote.get("worst_case_price_usd")

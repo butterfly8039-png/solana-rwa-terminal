@@ -227,7 +227,9 @@ async def quote_usdc_to_asset(identifier: str, usdc_amount: float, slippage_bps:
     min_ui = (quote["other_amount_threshold"] / 10**decimals) if quote["other_amount_threshold"] else None
     quote.update(
         {
+            "side": "buy",
             "asset": asset.ticker,
+            "asset_mint": asset.mint,
             "output_mint": asset.mint,
             "input_mint": USDC_MINT,
             "usdc_in": usdc_amount,
@@ -237,6 +239,47 @@ async def quote_usdc_to_asset(identifier: str, usdc_amount: float, slippage_bps:
             "effective_price_usd": (usdc_amount / out_ui) if out_ui > 0 else None,
             "worst_case_price_usd": (usdc_amount / min_ui) if min_ui else None,
             "jupiter_ui_url": f"https://jup.ag/swap/{USDC_MINT}-{asset.mint}",
+        }
+    )
+    return quote
+
+
+MAX_TOKEN_AMOUNT = 1_000_000_000  # sanity cap on token units for sells
+
+
+async def quote_asset_to_usdc(identifier: str, token_amount: float, slippage_bps: int = 50, taker: str | None = None) -> dict:
+    """Quote tokenized asset -> USDC (the sell side) and return amounts in UI units."""
+    asset = find_asset(identifier)
+    if asset is None:
+        raise ValueError(f"Unknown tokenized asset: {identifier!r}")
+    if not (token_amount > 0):
+        raise ValueError("token_amount must be positive")
+    if token_amount > MAX_TOKEN_AMOUNT:
+        raise ValueError(f"token_amount is capped at {MAX_TOKEN_AMOUNT:,} tokens")
+    if not (0 < slippage_bps <= 1000):
+        raise ValueError("slippage_bps must be between 1 and 1000")
+
+    decimals = await get_mint_decimals(asset.mint) or asset.default_decimals
+    raw_amount = int(round(token_amount * 10**decimals))
+    if raw_amount <= 0:
+        raise ValueError(f"token_amount is below the smallest unit of {asset.ticker} ({decimals} decimals)")
+    quote = await get_quote(asset.mint, USDC_MINT, raw_amount, slippage_bps, taker)
+    usdc_out = quote["out_amount"] / 10**USDC_DECIMALS
+    min_usdc = (quote["other_amount_threshold"] / 10**USDC_DECIMALS) if quote["other_amount_threshold"] else None
+    quote.update(
+        {
+            "side": "sell",
+            "asset": asset.ticker,
+            "asset_mint": asset.mint,
+            "input_mint": asset.mint,
+            "output_mint": USDC_MINT,
+            "tokens_in": token_amount,
+            "input_decimals": decimals,
+            "usdc_out": usdc_out,
+            "min_usdc_out": min_usdc,
+            "effective_price_usd": usdc_out / token_amount,
+            "worst_case_price_usd": (min_usdc / token_amount) if min_usdc else None,
+            "jupiter_ui_url": f"https://jup.ag/swap/{asset.mint}-{USDC_MINT}",
         }
     )
     return quote
@@ -255,12 +298,16 @@ def is_solana_pubkey(value: str | None) -> bool:
 
 async def build_swap_transaction(
     identifier: str,
-    usdc_amount: float,
+    amount: float,
     user_public_key: str,
     slippage_bps: int = 50,
     max_price_impact_pct: float = 3.0,
+    side: str = "buy",
 ) -> dict:
-    """Build an *unsigned* USDC -> asset swap transaction for ``user_public_key``.
+    """Build an *unsigned* swap transaction for ``user_public_key``.
+
+    ``side="buy"`` swaps ``amount`` USDC into the asset; ``side="sell"`` swaps
+    ``amount`` tokens of the asset back into USDC.
 
     Works without any key: it uses Jupiter's keyless Metis v1 host
     (``lite-api.jup.ag/swap/v1/quote`` + ``/swap/v1/swap``), or ``api.jup.ag``
@@ -270,25 +317,39 @@ async def build_swap_transaction(
     asset = find_asset(identifier)
     if asset is None:
         raise ValueError(f"Unknown tokenized asset: {identifier!r}")
+    side = (side or "buy").lower()
+    if side not in ("buy", "sell"):
+        raise ValueError("side must be 'buy' or 'sell'")
     if not is_solana_pubkey(user_public_key):
         raise ValueError("user_public_key must be a base58 Solana public key")
-    if not (0 < usdc_amount <= 1_000_000):
-        raise ValueError("usdc_amount must be between 0 and 1,000,000 USDC")
     if not (0 < slippage_bps <= 1000):
         raise ValueError("slippage_bps must be between 1 and 1000")
+    if side == "buy":
+        if not (0 < amount <= 1_000_000):
+            raise ValueError("usdc_amount must be between 0 and 1,000,000 USDC")
+        in_mint, out_mint, in_decimals = USDC_MINT, asset.mint, USDC_DECIMALS
+        size_text = f"{amount:,.0f} USDC"
+    else:
+        if not (0 < amount <= MAX_TOKEN_AMOUNT):
+            raise ValueError(f"token_amount must be between 0 and {MAX_TOKEN_AMOUNT:,} tokens")
+        in_decimals = await get_mint_decimals(asset.mint) or asset.default_decimals
+        in_mint, out_mint = asset.mint, USDC_MINT
+        size_text = f"{amount:,.6g} {asset.ticker}"
+    raw_amount = int(round(amount * 10**in_decimals))
+    if raw_amount <= 0:
+        raise ValueError("amount is below the smallest token unit")
 
     s = get_settings()
     key = s.jupiter_api_key.strip()
     base = (s.jupiter_base_url if key else s.jupiter_lite_url).rstrip("/")
     headers = {"x-api-key": key} if key else {}
     source = "jupiter-swap-v1" if key else "jupiter-lite-v1"
-    raw_amount = int(round(usdc_amount * 10**USDC_DECIMALS))
 
     quote = await get_json(
         f"{base}/swap/v1/quote",
         params={
-            "inputMint": USDC_MINT,
-            "outputMint": asset.mint,
+            "inputMint": in_mint,
+            "outputMint": out_mint,
             "amount": str(raw_amount),
             "slippageBps": str(int(slippage_bps)),
         },
@@ -304,7 +365,7 @@ async def build_swap_transaction(
         # Risk guard: a thin pool can turn a "discount" into a large loss at size.
         raise ValueError(
             f"Price impact {impact:.2f}% exceeds the {max_price_impact_pct:.1f}% guard for {asset.ticker} at "
-            f"{usdc_amount:,.0f} USDC. Try a smaller size."
+            f"{size_text}. Try a smaller size."
         )
 
     built = await post_json(
@@ -324,20 +385,15 @@ async def build_swap_transaction(
     if not isinstance(built, dict) or not built.get("swapTransaction"):
         raise UpstreamError(f"{source}-swap", str((built or {}).get("error") or "no transaction returned"))
 
-    decimals = await get_mint_decimals(asset.mint) or asset.default_decimals
-    out_ui = norm["out_amount"] / 10**decimals
-    min_ui = (norm["other_amount_threshold"] / 10**decimals) if norm["other_amount_threshold"] else None
     prio = built.get("prioritizationFeeLamports")
-    return {
+    result = {
+        "side": side,
         "asset": asset.ticker,
-        "input_mint": USDC_MINT,
-        "output_mint": asset.mint,
+        "asset_mint": asset.mint,
+        "input_mint": in_mint,
+        "output_mint": out_mint,
         "user_public_key": user_public_key,
-        "usdc_in": usdc_amount,
         "slippage_bps": slippage_bps,
-        "tokens_out": out_ui,
-        "min_tokens_out": min_ui,
-        "effective_price_usd": (usdc_amount / out_ui) if out_ui > 0 else None,
         "price_impact_pct": norm["price_impact_pct"],
         "route": norm["route"],
         "price_impact_guard_pct": max_price_impact_pct,
@@ -351,6 +407,26 @@ async def build_swap_transaction(
         "source": source,
         "network": "solana-mainnet",
     }
+    if side == "buy":
+        decimals = await get_mint_decimals(asset.mint) or asset.default_decimals
+        out_ui = norm["out_amount"] / 10**decimals
+        min_ui = (norm["other_amount_threshold"] / 10**decimals) if norm["other_amount_threshold"] else None
+        result.update({
+            "usdc_in": amount,
+            "tokens_out": out_ui,
+            "min_tokens_out": min_ui,
+            "effective_price_usd": (amount / out_ui) if out_ui > 0 else None,
+        })
+    else:
+        usdc_out = norm["out_amount"] / 10**USDC_DECIMALS
+        min_usdc = (norm["other_amount_threshold"] / 10**USDC_DECIMALS) if norm["other_amount_threshold"] else None
+        result.update({
+            "tokens_in": amount,
+            "usdc_out": usdc_out,
+            "min_usdc_out": min_usdc,
+            "effective_price_usd": usdc_out / amount,
+        })
+    return result
 
 
 # --------------------------------------------------------------------------- wallet balances

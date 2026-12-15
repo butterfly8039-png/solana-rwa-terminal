@@ -50,7 +50,7 @@ Open **<http://localhost:8000>**. Within a few seconds you should see:
 
 ```bash
 cp .env.example .env        # then edit COINGECKO_API_KEY
-pip install pytest && python -m pytest -q     # 19 offline tests
+pip install pytest && python -m pytest -q     # 21 offline tests
 ```
 
 If a data source is unreachable, the app still serves every page. It shows which source failed in the footer instead of a number it does not have.
@@ -74,7 +74,7 @@ If a data source is unreachable, the app still serves every page. It shows which
 |---|---|---|
 | **Usefulness**: a real problem for a specific user. Would someone use it next week? | A pre-trade check for anyone trading Solana tokenized stocks, gold or T-bill tokens: is the price rich or cheap, does the gap survive a swap at my size, what is the risk. It works every day: during US hours it shows hedgeable spreads, and on weekends and nights it shows the gap forecast. Alerts and MCP tools let it run without anyone watching. | Executable Edge tab; [The problem](#the-problem-and-who-has-it) |
 | **CoinGecko data at work**: the data drives the product, and it's used well. | CoinGecko is on both sides of every number. The reference price comes from `/coins/markets` (one call for 66 ids, `precision=full`). The Solana price, depth, volume, decimals and coin id come from CoinGecko's on-chain API, GeckoTerminal. History uses `market_chart` and on-chain OHLCV. The asset universe itself is built from CoinGecko categories and `/coins/list` platforms. Seven CoinGecko endpoints in all, with a source link on every row and "Data by CoinGecko API" under every table. | [How CoinGecko API is used](#how-coingecko-api-is-used) |
-| **Execution**: it works end to end, and a judge can run it from the README. | Six commands, no keys. The app degrades gracefully: with no key it uses the public tiers, and when a source fails the page still renders and names the failing source. 19 offline tests. Vercel config included. The MCP server installs from GitHub with one `uvx` command, verified on 15 Dec. | [Quickstart](#quickstart-for-judges-1-minute-no-keys) |
+| **Execution**: it works end to end, and a judge can run it from the README. | Six commands, no keys. The app degrades gracefully: with no key it uses the public tiers, and when a source fails the page still renders and names the failing source. 21 offline tests. Vercel config included. The MCP server installs from GitHub with one `uvx` command, verified on 15 Dec. | [Quickstart](#quickstart-for-judges-1-minute-no-keys) |
 | **Solana integration**: on-chain data, wallets, payments, programs, Actions or Blinks. | Solana DEX pools are the subject (Raydium, Orca, Meteora via GeckoTerminal). Jupiter routes price every trade. Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances. Phantom/Solflare sign keyless Jupiter swap transactions, proven by a [real mainnet swap](#proof-a-real-swap-on-mainnet). Every asset is a Solana Action / Blink. | [How Solana is used](#how-solana-is-used) |
 | **Design and demo**: clear UX and a clear 3-minute story. | A tabbed terminal that opens on the most actionable view, a sticky simulator, risk chips with plain-language tooltips and cost notes under every panel. The 3-minute story follows a trader's decision and ends with a real swap signed in Phantom. | [3-minute demo story](#3-minute-demo-story); [mainnet proof](#proof-a-real-swap-on-mainnet) |
 
@@ -186,9 +186,9 @@ Try asking your agent: *"Which tokenized stocks on Solana trade at a premium to 
 | **Alerts** | You set a threshold (±0.25% to ±2%) and a minimum pool depth, and get a desktop notification when an asset crosses them. `GET /api/alerts` and the `get_premium_alerts` MCP tool serve the same data to bots. Severity is CRITICAL (beyond 2× the threshold), WARNING, or WATCH (a HIGH-risk row). |
 | **Next-Open Predictor** | While the US market is shut, it forecasts each token's price after the next open from 24/7 on-chain trading. It runs a 30-day walk-forward backtest against a "no gap" baseline and labels its own confidence. |
 | **Spread History** | Hourly DEX premium over 3 to 30 days, with closed US hours shaded. It shows whether spreads actually widen when the market is shut. |
-| **Jupiter simulator** | A live route for USDC into any asset: tokens out, minimum out, fill price, price impact, network fee, and the net spread after costs. |
-| **Wallet** | A CONNECT WALLET button in the header connects Phantom or Solflare. It shows SOL, USDC and tokenized-asset balances from Solana RPC. **BUILD TX & SIGN** gets an unsigned Jupiter transaction for your address, which your wallet signs and sends. |
-| **Solana Actions / Blinks** | "Buy <asset> with USDC" for every asset, with the live premium and risk flags in the description. |
+| **Jupiter simulator** | **BUY** (USDC into any asset) or **SELL** (the asset back into USDC). A live route with amount out, minimum out, fill price, price impact, network fee, and the net spread against CoinGecko after costs. With a wallet connected, SELL offers 25% / 50% / MAX of your balance. |
+| **Wallet** | A CONNECT WALLET button in the header connects Phantom or Solflare. It shows SOL, USDC and tokenized-asset balances from Solana RPC. **BUILD TX & SIGN** gets an unsigned Jupiter transaction (buy or sell) for your address, which your wallet signs and sends. |
+| **Solana Actions / Blinks** | "Buy <asset> with USDC" and "Sell <asset> for USDC" for every asset, with the live premium and risk flags in the description. |
 | **Market clock and fee banner** | NYSE session with holidays and early closes, and Solana priority-fee percentiles with the cost of a swap in SOL and USD. |
 | **MCP server** | Eight tools over remote Streamable HTTP (`/mcp`) and local stdio (`rwa-terminal-mcp`). |
 
@@ -301,10 +301,10 @@ The simulator applies the same bands to the all-in fill price, `(USDC in + netwo
   * `getRecentPrioritizationFees`, scoped to the AMM accounts on the exact Jupiter route;
   * `getTokenSupply` for decimals (Token-2022 xStocks use 8);
   * `getBalance` and `getTokenAccountsByOwner` (Token and Token-2022 programs) for wallet holdings.
-* **Wallets and transactions.** `POST /api/swap-transaction` returns an unsigned `VersionedTransaction` from Jupiter's keyless `/swap/v1/swap`, with a dynamic compute-unit limit and a priority-fee cap. Phantom or Solflare signs and sends it with `signAndSendTransaction`.
+* **Wallets and transactions.** `POST /api/swap-transaction` returns an unsigned buy or sell `VersionedTransaction` from Jupiter's keyless `/swap/v1/swap`, with a dynamic compute-unit limit and a priority-fee cap. Phantom or Solflare signs and sends it with `signAndSendTransaction`.
 * **Solana Actions / Blinks.**
   * `/actions.json` maps `/api/actions/**`.
-  * `GET /api/actions/buy/{ticker}` returns the action metadata.
+  * `GET /api/actions/buy/{ticker}` and `GET /api/actions/sell/{ticker}` return the action metadata (sell takes a token amount).
   * `POST` with `{"account": "<wallet>"}` returns `{"type": "transaction", "transaction": "<base64>"}`.
   * Responses carry the Actions CORS headers, `X-Action-Version` and `X-Blockchain-Ids` (mainnet).
   * Try it at `https://dial.to/?action=solana-action:https://<deployment>/api/actions/buy/NVDAx`.
@@ -321,12 +321,12 @@ Both transports offer the same eight tools: `POST /mcp` (stateless Streamable HT
 |---|---|---|
 | `list_tokenized_assets` | `asset_class`, `search` (optional) | The 66 assets: ticker, underlying, class, issuer, mint, CoinGecko id |
 | `get_tokenized_stock_spreads` | `asset_class`, `issuer`, `search`, `min_liquidity_usd`, `sort`, `limit` (default 25) | Session, a summary of the whole universe, and the matching rows with prices, premium, signal, risk flags and sources |
-| `simulate_rwa_swap` | `output_mint` (mint or ticker), `usdc_amount`, `slippage_bps` | Jupiter route, tokens out, impact, effective / worst-case / all-in spread, fees |
+| `simulate_rwa_swap` | `output_mint` (mint or ticker), `side` (`buy` default or `sell`), `usdc_amount` (buy) or `token_amount` (sell), `slippage_bps` | Jupiter route, amount out, impact, effective / worst-case / all-in spread, fees |
 | `get_arbitrage_edges` | `usdc_amount` (2500), `hedge_cost_bps` (10) | Ranked net edges with both legs' fills and status |
 | `predict_market_open` | none | Forecast, implied gap, confidence and 30-day backtest per asset |
 | `get_spread_history` | `asset`, `days` (1–30) | Hourly premium tagged open/closed, with widening stats |
 | `get_premium_alerts` | `threshold_pct` (0.5), `min_liquidity_usd` | Assets beyond the threshold, by severity, with risk flags |
-| `build_swap_transaction` | `asset`, `usdc_amount`, `user_public_key`, `slippage_bps` | An unsigned base64 Jupiter transaction for that wallet. Nothing is signed or sent |
+| `build_swap_transaction` | `asset`, `side`, `usdc_amount` (buy) or `token_amount` (sell), `user_public_key`, `slippage_bps` | An unsigned base64 Jupiter buy or sell for that wallet. Nothing is signed or sent |
 
 ```bash
 curl -s -X POST http://localhost:8000/mcp -H 'Content-Type: application/json' \
@@ -339,14 +339,14 @@ curl -s -X POST http://localhost:8000/mcp -H 'Content-Type: application/json' \
 |---|---|
 | `GET /api/spreads[?asset_class=&issuer=&q=&min_liquidity_usd=&sort=&limit=]` | Spread matrix |
 | `GET /api/arbitrage?usdc=2500&hedge_cost_bps=10` | Executable edge ranking |
-| `GET /api/simulate?asset=NVDAx&usdc=2500&slippage_bps=50` | Swap simulation |
+| `GET /api/simulate?asset=NVDAx&usdc=2500&slippage_bps=50` · `GET /api/simulate?asset=NVDAx&side=sell&tokens=2` | Buy or sell simulation |
 | `GET /api/predictor` · `GET /api/history/{ticker}?days=7` | Next-open forecast · hourly history |
 | `GET /api/alerts?threshold_pct=0.5&min_liquidity_usd=0` | Alerts with severity and risk flags |
 | `GET /api/assets` · `GET /api/assets/{ticker}/pools` | Universe · pools for one asset |
 | `GET /api/priority-fees` · `GET /api/market-session` | Fee percentiles · NYSE session |
 | `GET /api/wallet/{address}` | SOL, USDC and tokenized-asset balances |
-| `POST /api/swap-transaction` `{asset, usdc, user_public_key, slippage_bps}` | Unsigned Jupiter swap (keyless) |
-| `GET /actions.json` · `GET`/`POST /api/actions/buy/{ticker}` | Solana Actions (Blinks) |
+| `POST /api/swap-transaction` `{asset, side, usdc \| tokens, user_public_key, slippage_bps}` | Unsigned Jupiter buy or sell (keyless) |
+| `GET /actions.json` · `GET`/`POST /api/actions/{buy\|sell}/{ticker}` | Solana Actions (Blinks) |
 | `POST /api/execute` | Relays a wallet-signed Swap V2 order (needs `JUPITER_API_KEY`) |
 | `GET /api/health` | Mode and key presence, never the key |
 
@@ -434,7 +434,7 @@ rwa_terminal/data/universe.json Generated, cross-checked asset universe
 rwa_terminal/http_utils.py      Pooled httpx client, stale-while-revalidate cache
 rwa_terminal/static/index.html  Terminal UI (vanilla JS, no build step)
 scripts/refresh_universe.py     Rebuilds universe.json from CoinGecko + GeckoTerminal
-tests/                          19 offline tests
+tests/                          21 offline tests
 ```
 
 ## What was built (1–15 December 2026)

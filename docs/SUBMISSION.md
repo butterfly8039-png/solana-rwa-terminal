@@ -17,13 +17,13 @@ Solana traders and treasury desks who hold xStocks, Backpack stocks, tokenized g
 CoinGecko supplies both sides of every number. The reference price for all 66 assets comes from one `/coins/markets?ids=` call with `precision=full`. The Solana price, pool depth, volume, decimals and coin id come from CoinGecko's on-chain API (GeckoTerminal). The spread history and backtest use `market_chart` and on-chain hourly OHLCV. The asset list itself is built from CoinGecko categories (`xstocks-ecosystem`, `tokenized-stock`, `real-world-assets-rwa`) and `/coins/list` platforms. An asset is kept only when GeckoTerminal links the same mint back to the same CoinGecko id. Every row links to its CoinGecko source, and every table says "Data by CoinGecko API".
 
 ## Execution
-A judge can run it from the README in six commands, with no keys. The app degrades gracefully: it uses the public tiers without a key, and when a source fails it names the source instead of showing a number. It ships with 19 offline tests, Vercel config, and an MCP server that installs from GitHub with one `uvx` command.
+A judge can run it from the README in six commands, with no keys. The app degrades gracefully: it uses the public tiers without a key, and when a source fails it names the source instead of showing a number. It ships with 21 offline tests, Vercel config, and an MCP server that installs from GitHub with one `uvx` command.
 
 ## Solana integration
 - Solana DEX pools (Raydium, Orca, Meteora) are the subject.
 - Jupiter routes price every trade.
 - Solana RPC supplies priority fees on the exact route accounts, mint decimals (Token-2022) and wallet balances.
-- Phantom and Solflare sign keyless Jupiter swap transactions. The server never sees a key, and swaps above 3% price impact are refused.
+- Phantom and Solflare sign keyless Jupiter swaps in both directions (buy with USDC, sell back to USDC). The server never sees a key, and swaps above 3% price impact are refused.
 - Every asset is a Solana Action / Blink.
 - Proven on mainnet: a 1 USDC → 0.864393 USDY swap signed with the terminal on 15 Dec 2026 (https://solscan.io/tx/sJMSPp5zYjdDV18xdBt4qSgemJPCr8gKECoQr6nkJpFXSrY4HVEnuzk3VN2YZfWTnemph1xSaMHe5Y8ZmNSqku2).
 

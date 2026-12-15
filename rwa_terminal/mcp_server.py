@@ -23,7 +23,7 @@ from .http_utils import UpstreamError
 log = logging.getLogger("rwa_terminal.mcp")
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "rdx-solana-rwa-terminal", "title": "xStocks & RWA Spread Terminal", "version": "1.1.0"}
+SERVER_INFO = {"name": "rdx-solana-rwa-terminal", "title": "xStocks & RWA Spread Terminal", "version": "1.2.0"}
 
 _TICKERS = (
     f"{len(ASSETS)} verified Solana assets, e.g. NVDAx, TSLAx, SPYx, GLDx, USDY, Backpack's NVDA/AAPL, PAXG; "
@@ -80,23 +80,26 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "simulate_rwa_swap",
-        "title": "Simulate USDC -> tokenized asset swap",
+        "title": "Simulate a buy or sell of a tokenized asset",
         "description": (
-            "Fetch a live Jupiter route quote for swapping USDC into a Solana tokenized stock/RWA and "
-            "report tokens out, price impact, effective fill price, net spread vs the CoinGecko reference "
-            "after slippage and Solana priority fees. Read-only: no transaction is signed or sent."
+            "Fetch a live Jupiter route quote for buying a Solana tokenized stock/RWA with USDC (side=buy) or "
+            "selling it for USDC (side=sell), and report the amount out, price impact, effective fill price and "
+            "net spread vs the CoinGecko reference after slippage and Solana priority fees. Read-only: no "
+            "transaction is signed or sent."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "output_mint": {
                     "type": "string",
-                    "description": f"Asset to buy. {_ASSET_ARG}",
+                    "description": f"Asset to buy or sell. {_ASSET_ARG}",
                 },
-                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000000, "description": "USDC to spend, e.g. 500 or 2500."},
+                "side": {"type": "string", "enum": ["buy", "sell"], "default": "buy", "description": "buy = USDC -> asset, sell = asset -> USDC."},
+                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000000, "description": "Buy: USDC to spend, e.g. 500 or 2500."},
+                "token_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000000, "description": "Sell: tokens of the asset to sell, e.g. 0.5."},
                 "slippage_bps": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Max slippage in basis points."},
             },
-            "required": ["output_mint", "usdc_amount"],
+            "required": ["output_mint"],
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
@@ -172,21 +175,24 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "build_swap_transaction",
-        "title": "Build an unsigned USDC -> tokenized asset swap",
+        "title": "Build an unsigned buy or sell swap",
         "description": (
-            "Return an unsigned, base64 Solana VersionedTransaction (Jupiter Metis v1 route) that swaps USDC into "
-            "the asset for the given wallet. Nothing is signed or sent: hand it to the user's wallet to sign. "
-            "Includes tokens out, minimum out, price impact, priority fee and Jupiter's simulation result."
+            "Return an unsigned, base64 Solana VersionedTransaction (Jupiter Metis v1 route) for the given wallet: "
+            "side=buy swaps USDC into the asset, side=sell swaps the asset back into USDC. Nothing is signed or "
+            "sent: hand it to the user's wallet to sign. Includes amount out, minimum out, price impact, priority "
+            "fee and Jupiter's simulation result. Swaps above 3% price impact are refused."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "asset": {"type": "string", "description": _ASSET_ARG},
-                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000},
+                "side": {"type": "string", "enum": ["buy", "sell"], "default": "buy"},
+                "usdc_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000, "description": "Buy: USDC to spend."},
+                "token_amount": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000000, "description": "Sell: tokens to sell."},
                 "user_public_key": {"type": "string", "description": "Base58 Solana wallet address that will sign."},
                 "slippage_bps": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50},
             },
-            "required": ["asset", "usdc_amount", "user_public_key"],
+            "required": ["asset", "user_public_key"],
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True, "openWorldHint": True},
@@ -238,17 +244,24 @@ async def _call_tool(name: str, args: dict) -> dict:
         return _tool_result({**matrix, "rows": rows, "rows_returned": len(rows)})
     if name == "simulate_rwa_swap":
         mint = args.get("output_mint")
-        amount = args.get("usdc_amount")
+        side = str(args.get("side") or "buy").lower()
+        key = "usdc_amount" if side == "buy" else "token_amount"
+        amount = args.get(key)
         slippage = args.get("slippage_bps", 50)
         if not isinstance(mint, str) or not mint.strip():
             return _tool_result({"error": "output_mint is required"}, True)
+        if side not in ("buy", "sell"):
+            return _tool_result({"error": "side must be 'buy' or 'sell'"}, True)
         try:
             amount_f = float(amount)
             slippage_i = int(slippage)
         except (TypeError, ValueError):
-            return _tool_result({"error": "usdc_amount must be a number and slippage_bps an integer"}, True)
+            return _tool_result({"error": f"{key} must be a number and slippage_bps an integer"}, True)
         try:
-            sim = await spread_engine.simulate_swap(mint, amount_f, slippage_i)
+            if side == "buy":
+                sim = await spread_engine.simulate_swap(mint, amount_f, slippage_i)
+            else:
+                sim = await spread_engine.simulate_swap(mint, None, slippage_i, side="sell", token_amount=amount_f)
         except ValueError as exc:
             return _tool_result({"error": str(exc)}, True)
         sim.pop("transaction", None)
@@ -270,9 +283,13 @@ async def _call_tool(name: str, args: dict) -> dict:
         if name == "build_swap_transaction":
             if not isinstance(args.get("asset"), str) or not isinstance(args.get("user_public_key"), str):
                 return _tool_result({"error": "asset and user_public_key are required"}, True)
+            side = str(args.get("side") or "buy").lower()
+            amount = args.get("usdc_amount") if side == "buy" else args.get("token_amount")
+            if amount is None:
+                return _tool_result({"error": "usdc_amount is required to buy" if side == "buy" else "token_amount is required to sell"}, True)
             return _tool_result(
                 await jup.build_swap_transaction(
-                    args["asset"], float(args.get("usdc_amount")), args["user_public_key"], int(args.get("slippage_bps", 50))
+                    args["asset"], float(amount), args["user_public_key"], int(args.get("slippage_bps", 50)), side=side
                 )
             )
     except (TypeError, ValueError) as exc:
@@ -303,8 +320,8 @@ async def handle_message(msg: Any) -> dict | None:
                 "instructions": (
                     f"Covers {len(ASSETS)} Solana tokenized stocks & RWAs (list_tokenized_assets). Use "
                     "get_tokenized_stock_spreads for the live DEX premium/discount vs CoinGecko, get_premium_alerts "
-                    "for what crossed a threshold, simulate_rwa_swap to price a USDC entry via Jupiter, and "
-                    "build_swap_transaction for an unsigned transaction the user signs in their own wallet."
+                    "for what crossed a threshold, simulate_rwa_swap to price a buy (USDC in) or sell (USDC out) via Jupiter, and "
+                    "build_swap_transaction for an unsigned buy or sell the user signs in their own wallet."
                 ),
             },
         )

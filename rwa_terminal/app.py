@@ -6,6 +6,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -54,7 +55,7 @@ CDN_CACHE = {
 app = FastAPI(
     title="xStocks & RWA Spread Terminal",
     description="Solana tokenized stocks & RWA DEX-premium terminal powered by CoinGecko, GeckoTerminal, Jupiter and Solana RPC.",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -166,12 +167,14 @@ async def priority_fees():
 @app.get("/api/simulate")
 async def simulate(
     asset: str = Query(..., description="Ticker (e.g. NVDAx) or verified Solana mint"),
-    usdc: float = Query(..., gt=0, le=10_000_000, description="USDC amount to spend"),
+    usdc: float | None = Query(None, gt=0, le=10_000_000, description="Buy: USDC amount to spend"),
     slippage_bps: int = Query(50, ge=1, le=1000),
     taker: str | None = Query(None, min_length=32, max_length=44, description="Optional wallet public key"),
+    side: Literal["buy", "sell"] = Query("buy", description="buy = USDC -> asset, sell = asset -> USDC"),
+    tokens: float | None = Query(None, gt=0, le=1_000_000_000, description="Sell: token amount to sell"),
 ):
     try:
-        return await spread_engine.simulate_swap(asset, usdc, slippage_bps, taker)
+        return await spread_engine.simulate_swap(asset, usdc, slippage_bps, taker, side=side, token_amount=tokens)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -225,7 +228,9 @@ async def wallet_balances(owner: str):
 
 class SwapTxRequest(BaseModel):
     asset: str = Field(..., min_length=2, max_length=44)
-    usdc: float = Field(..., gt=0, le=1_000_000)
+    side: Literal["buy", "sell"] = "buy"
+    usdc: float | None = Field(None, gt=0, le=1_000_000, description="Buy: USDC to spend")
+    tokens: float | None = Field(None, gt=0, le=1_000_000_000, description="Sell: tokens to sell")
     user_public_key: str = Field(..., min_length=32, max_length=44)
     slippage_bps: int = Field(50, ge=1, le=1000)
 
@@ -233,8 +238,11 @@ class SwapTxRequest(BaseModel):
 @app.post("/api/swap-transaction")
 async def swap_transaction(body: SwapTxRequest):
     """Unsigned Jupiter swap transaction for a connected wallet (keyless). The wallet signs and sends it."""
+    amount = body.usdc if body.side == "buy" else body.tokens
+    if amount is None:
+        raise HTTPException(400, "usdc is required to buy" if body.side == "buy" else "tokens is required to sell")
     try:
-        return await jup.build_swap_transaction(body.asset, body.usdc, body.user_public_key, body.slippage_bps)
+        return await jup.build_swap_transaction(body.asset, amount, body.user_public_key, body.slippage_bps, side=body.side)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -257,28 +265,28 @@ async def actions_json():
 
 
 @app.options("/actions.json", include_in_schema=False)
-@app.options("/api/actions/buy/{identifier}", include_in_schema=False)
-async def actions_preflight(identifier: str | None = None):
+@app.options("/api/actions/{side}/{identifier}", include_in_schema=False)
+async def actions_preflight(side: str | None = None, identifier: str | None = None):
     return Response(status_code=204, headers=solana_actions.ACTION_HEADERS)
 
 
-@app.get("/api/actions/buy/{identifier}")
-async def action_get(identifier: str, request: Request):
+@app.get("/api/actions/{side}/{identifier}")
+async def action_get(side: Literal["buy", "sell"], identifier: str, request: Request):
     try:
-        body = await solana_actions.get_action(identifier, request)
+        body = await solana_actions.get_action(identifier, request, side)
     except ValueError as exc:
         return JSONResponse({"message": str(exc)}, status_code=404, headers=solana_actions.ACTION_HEADERS)
     return JSONResponse(body, headers=solana_actions.ACTION_HEADERS)
 
 
-@app.post("/api/actions/buy/{identifier}")
-async def action_post(identifier: str, request: Request, amount: float = Query(..., gt=0)):
+@app.post("/api/actions/{side}/{identifier}")
+async def action_post(side: Literal["buy", "sell"], identifier: str, request: Request, amount: float = Query(..., gt=0)):
     try:
         payload = await request.json()
         account = payload.get("account") if isinstance(payload, dict) else None
         if not isinstance(account, str):
             raise ValueError("body must be {\"account\": \"<base58 public key>\"}")
-        body = await solana_actions.post_action(identifier, amount, account)
+        body = await solana_actions.post_action(identifier, amount, account, side)
     except ValueError as exc:
         return JSONResponse({"message": str(exc)}, status_code=400, headers=solana_actions.ACTION_HEADERS)
     except UpstreamError as exc:
