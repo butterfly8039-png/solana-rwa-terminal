@@ -183,7 +183,7 @@ if ($Url) {
         $ErrorActionPreference = $prevEap
         if ($importCode -ne 0) {
             Write-Host ($importErr -join [Environment]::NewLine) -ForegroundColor Red
-            Fail "The terminal's code could not load with Python $ver (error above). Install Python 3.12 (winget install -e --id Python.Python.3.12) and run this again."
+            Fail "The terminal's code could not load with Python $ver (error above). Run this again without -SkipInstall to refresh packages; if it persists, install Python 3.12 (winget install -e --id Python.Python.3.12)."
         }
         # Port taken by another program? Use the next free one.
         while ((Test-PortBusy $Port) -and $Port -lt 8050) { Write-Host "Port $Port is in use by another program; trying $($Port + 1)"; $Port++ }
