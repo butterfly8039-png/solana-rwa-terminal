@@ -35,7 +35,7 @@ Useful options:
 | `--url https://your-app.vercel.app` | Record the deployed app instead of localhost |
 | `--wallet-clip phantom.mp4` | Splice in your own recording of the Phantom signing, right after the simulator scene |
 | `--voice en-US-AriaNeural` | Another voice (`edge-tts --list-voices` lists them) |
-| `--rate +12%` | Faster speech if the video runs over 3:00 |
+| `--rate +15%` | Faster speech if the video runs over 3:00 (default +10%) |
 | `--headed` | Watch the browser while it records |
 | `--order analytics` | Open with the matrix, history and predictor (Analytics track) instead of the executable edge (Trading track, default) |
 | `--only intro,matrix` | Record only some scenes, for a quick check |
@@ -66,12 +66,12 @@ The wording below is the template; bracketed values are read from the page at re
 | # | Scene | On screen | Narration (template) |
 |---|---|---|---|
 | 1 | Intro | Title card, then session clock and fee banner | Tokenized stocks trade 24/7 on Solana but Wall Street is open ~30% of the week; on-chain prices drift; this terminal measures the gap. "The US market is [open/closed] right now." |
-| 2 | Spread matrix | Cursor across DEX, CoinGecko and DEX premium columns, risk chips, source links | "The widest gap on a liquid pool is [ticker] at [spread]." If a thin pool is beyond the band: "[ticker] shows [spread] but its pool holds only [depth], so it is flagged thin." |
+| 2 | Spread matrix | Cursor across DEX, CoinGecko and DEX premium columns, risk chips, source links | "The spread matrix covers [n] tokenized stocks, gold and treasury tokens." "The widest gap on a liquid pool is [ticker] at [spread]." Then one warning: a `REFERENCE_MISMATCH` row ("check the reference, don't trade it") or, if none, a thin pool beyond the band. |
 | 3 | Alerts | Threshold, alert rows, desktop-alert button | "[n] assets are beyond [threshold]. [tickers] are only on watch." |
 | 4 | Executable edge, $2,500 | Net-edge column, cost note | Two live Jupiter quotes per asset, net of fees. "[k] of [n] keep a positive edge, led by [ticker] at [bps]." "[ticker] looked [spread] rich but nets [bps]." |
 | 5 | Executable edge, $10,000 | Same table at the larger size | "At 10,000 dollars, [k] of [n] keep a positive edge. Size changes the answer." |
 | 6 | Next-open predictor | Backtest KPIs, a LOW-confidence row, method note | "Across [n] sessions it called the direction [hit]% of the time, with [mae]% error vs [naive]% for no gap. Where it hasn't earned trust, like [tickers], confidence is low." |
 | 7 | Spread history | Cursor sweeps the chart (tooltip), closed hours shaded | "For [asset] over [days] days the average gap was [open]% open and [closed]% closed." Then what that ratio means. |
 | 8 | Simulator + wallet | $2,500 NVDAx quote, Phantom button; optional wallet clip | "[usdc] into NVDAx fills at [price], [spread] vs CoinGecko, [impact], fee about [fee]." Wallet signing, 3% impact guard. |
-| 9 | Agents | `tools/list` and a tool call, Blink URL | "[n] MCP tools … every asset is a Solana Blink." |
+| 9 | Agents | Install cards (Claude Code command, Add to Cursor), `tools/list`, a tool call, Blink URL | "[n] MCP tools … add them to Claude, Cursor or VS Code in one command … every asset is a Solana Blink." |
 | 10 | Outro | End card | "Numbers you can verify, risk you can see. Built on CoinGecko and Solana." |

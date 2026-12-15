@@ -241,10 +241,9 @@ def intro_text(d: dict) -> str:
         else ""
     )
     return (
-        "Tokenized stocks like NVIDIA's xStock trade around the clock on Solana, but Wall Street is open "
-        "only about thirty percent of the week. In between, on-chain prices drift from fair value, and a "
-        "trader can't tell a real opportunity from a thin pool. This terminal measures that gap with "
-        "CoinGecko and Solana data." + now
+        "Tokenized stocks trade around the clock on Solana, but Wall Street is open only about thirty percent "
+        "of the week. In between, on-chain prices drift, and a trader can't tell a real opportunity from a thin "
+        "pool. This terminal measures the gap with CoinGecko and Solana data." + now
     )
 
 
@@ -282,8 +281,8 @@ def matrix_text(d: dict) -> str:
     priced = [r for r in rows if r.get("s") is not None]
     thr = d.get("threshold") or 0.5
     parts = [
-        f"The spread matrix covers {len(rows)} tokenized stocks, gold and treasury tokens on Solana. It compares "
-        "each token's Solana DEX price from GeckoTerminal with CoinGecko's price for the same token."
+        f"The matrix covers {len(rows)} tokenized stocks, gold and treasury tokens, each priced on Solana and "
+        "on CoinGecko, with a source link on every row."
         if len(rows) > 12 else
         "The spread matrix compares each token's Solana DEX price from GeckoTerminal with CoinGecko's price for "
         "the same token, aggregated across all its venues."
@@ -298,8 +297,8 @@ def matrix_text(d: dict) -> str:
         if odd:
             o = max(odd, key=lambda r: abs(r["s"]))
             parts.append(
-                f"{speak_ticker(o['t'])} shows {say_pct(o['s'])}. A gap that wide between two prices of the same token "
-                "points to a split or a stale link, so it is flagged: check the reference, don't trade it."
+                f"{speak_ticker(o['t'])} shows {say_pct(o['s'])}, which points to a bad reference price, so it is "
+                "flagged: check it, don't trade it."
             )
             thin_said = True
         thin = [r for r in priced if "THIN_LIQUIDITY" in r["flags"] and "REFERENCE_MISMATCH" not in r["flags"]
@@ -352,18 +351,19 @@ async def alerts_read(page: Page) -> dict:
 def alerts_text(d: dict) -> str:
     rows = d.get("rows") or []
     thr = d.get("thr") or "0.5"
-    s = f"Alerts fire when a spread crosses your threshold, here {float(thr):g} percent."
+    s = f"Alerts fire beyond your threshold, here {float(thr):g} percent."
     if rows:
         watch = [r["t"] for r in rows if r["sev"] == "WATCH"]
         s += f" {len(rows)} {'asset is' if len(rows) == 1 else 'assets are'} beyond it now."
         if watch:
             s += (
-                f" {say_list([speak_ticker(w) for w in watch])} {'is' if len(watch) == 1 else 'are'} only on watch, "
-                "because the data is too thin to trade."
+                f" {say_list([speak_ticker(w) for w in watch[:2]])}{' and others' if len(watch) > 2 else ''} "
+                f"{'is' if len(watch) == 1 else 'are'} only on watch, "
+                "because the data is too thin."
             )
     else:
         s += " Nothing is beyond it at this moment."
-    return s + " Turn on desktop alerts, or let a bot poll the endpoint."
+    return s + " Get a desktop alert, or let a bot poll it."
 
 
 async def alerts_perform(page: Page) -> None:
@@ -416,8 +416,8 @@ def _arb_text(first: bool, size_words: str) -> Callable[[dict], str]:
         parts = []
         if first:
             parts.append(
-                "A displayed spread is not a tradeable one. The scanner takes two live Jupiter quotes per asset, and "
-                "subtracts pool fees, price impact, the priority fee and a hedge cost."
+                "A displayed spread is not a tradeable one. Two live Jupiter quotes per asset, net of pool fees, "
+                "price impact, the priority fee and a hedge cost."
             )
         if rows:
             kept = str(len(pos)) if pos else "none"
@@ -478,18 +478,18 @@ async def pred_read(page: Page) -> dict:
 def pred_text(d: dict) -> str:
     s = (
         "While Wall Street is closed, on-chain trading is the only price discovery. The predictor turns it into a "
-        "forecast of where each token trades after the next US open, backtested against CoinGecko."
+        "forecast of the next US open, backtested against CoinGecko."
     )
     n, hit, mae, naive = num(d.get("n")), num(d.get("hit")), num(d.get("mae")), num(d.get("naive"))
     if n and hit is not None:
         s += f" Across {n:.0f} sessions it called the direction of the open {hit:.0f} percent of the time"
         if mae is not None and naive is not None:
-            s += f", with {mae:.2f} percent average error, against {naive:.2f} for assuming no gap"
+            s += f", with {mae:.2f} percent error, against {naive:.2f} for no gap"
         s += "."
     low = d.get("low") or []
     if low:
         s += (
-            f" Where it hasn't earned trust, like {say_list([speak_ticker(t) for t in low[:2]])}, confidence is rated low."
+            f" Where it hasn't earned trust, like {speak_ticker(low[0])}, it says low confidence."
         )
     return s
 
@@ -527,7 +527,7 @@ async def hist_read(page: Page) -> dict:
 
 def hist_text(d: dict) -> str:
     s = (
-        "Spread history pairs hourly GeckoTerminal candles with CoinGecko prices, and shades closed-market hours."
+        "Spread history shades the hours when the US market is closed."
     )
     o, c, x = num(d.get("open")), num(d.get("closed")), num(d.get("x"))
     days = num(d.get("days"))
@@ -537,7 +537,7 @@ def hist_text(d: dict) -> str:
             f"and {c:.2f} while closed."
         )
         if x is not None and x < 1:
-            s += " So spreads did not widen when closed this time, and the tool shows that instead of assuming it."
+            s += " So they did not widen this time: the tool measures it instead of assuming it."
         elif x is not None and x > 1.2:
             s += f" Closed hours were {x:.1f} times wider, exactly the risk the session clock warns about."
     return s
@@ -577,7 +577,7 @@ async def sim_read(page: Page) -> dict:
 
 
 def sim_text(d: dict) -> str:
-    s = "Before you trade, the simulator prices a real Jupiter route."
+    s = "The simulator prices a real Jupiter route."
     if d.get("ok"):
         s += (
             f" {say_usd(d.get('usdc'))} into {speak_ticker(d.get('asset') or '')} fills at {say_usd(d.get('eff'))} a share, "
@@ -588,8 +588,7 @@ def sim_text(d: dict) -> str:
             s += f" and a network fee of about {say_usd(d['fee_usd'])}"
         s += "."
     s += (
-        " Connect Phantom or Solflare, and the route becomes a transaction your wallet signs and sends, with no API "
-        "key. Swaps above three percent price impact are refused."
+        " Connect Phantom, and your wallet signs it, no API key. Above three percent impact, it refuses."
     )
     return s
 
@@ -623,9 +622,8 @@ def mcp_text(d: dict) -> str:
     n = d.get("tools")
     count = f"{n} MCP tools" if n else "A remote MCP server"
     return (
-        f"Everything here is also an API. {count} give AI agents the spreads, alerts, forecasts, executable edges "
-        "and an unsigned swap builder. Add them to Claude, Cursor or VS Code in one command, or run them locally "
-        "with uv x. And every asset is a Solana Blink that any wallet can render."
+        f"{count} give AI agents all of this, added to Claude, Cursor or VS Code in one command. "
+        "And every asset is a Solana Blink."
     )
 
 
@@ -872,7 +870,7 @@ def main() -> None:
     ap.add_argument("--url", default="http://localhost:8000", help="Running terminal (local or deployed)")
     ap.add_argument("--out", default="demo-output", help="Output folder")
     ap.add_argument("--voice", default="en-US-AndrewNeural", help="edge-tts voice, e.g. en-US-AriaNeural, en-GB-RyanNeural")
-    ap.add_argument("--rate", default="+6%", help="Speaking rate for edge-tts, e.g. +8%% to shorten the video")
+    ap.add_argument("--rate", default="+10%", help="Speaking rate for edge-tts, e.g. +8%% to shorten the video")
     ap.add_argument("--tts", choices=("edge", "silent"), default="edge", help="'silent' = dry run without a voice")
     ap.add_argument("--wallet-clip", help="Your own screen recording of the Phantom signing, spliced in after the simulator")
     ap.add_argument("--order", choices=tuple(SCENE_ORDER), default="trading", help="Scene order for the track you enter")
