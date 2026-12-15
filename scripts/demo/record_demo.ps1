@@ -35,22 +35,46 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 function Step($msg) { Write-Host ""; Write-Host "==> $msg" -ForegroundColor Cyan }
 function Fail($msg) { Write-Host ""; Write-Host "ERROR: $msg" -ForegroundColor Red; exit 1 }
 
-# ---------------------------------------------------------------- 1. Python 3.10+
+# ---------------------------------------------------------------- 1. Python 3.10-3.13 preferred
+# Libraries ship ready-made Windows wheels for released Python versions first; a very new Python
+# (3.14+) can install fine yet fail at runtime, so a 3.10-3.13 install is preferred when one exists.
+$env:PYTHONUTF8 = "1"; $env:PYTHONIOENCODING = "utf-8"
 Step "Checking Python"
-$py = $null; $pyArgs = @(); $ver = $null
-foreach ($cand in @("py -3", "python", "python3")) {
-    $parts = $cand -split " "
-    $exe = $parts[0]
-    $extra = @(); if ($parts.Count -gt 1) { $extra = $parts[1..($parts.Count - 1)] }
-    if (Get-Command $exe -ErrorAction SilentlyContinue) {
-        $v = & $exe @extra -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $v -and ([version]$v -ge [version]"3.10")) { $py = $exe; $pyArgs = $extra; $ver = $v; break }
-    }
+function Get-PyVersion($exe, $extra) {
+    if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) { return $null }
+    try { $v = & $exe @extra -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null } catch { return $null }
+    if ($LASTEXITCODE -ne 0 -or -not $v) { return $null }
+    return [version]("$v".Trim())
 }
-if (-not $py) { Fail "Python 3.10 or newer is required. Install it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again." }
-Write-Host "Python $ver"
+$py = $null; $pyArgs = @(); $ver = $null
+$cands = @("py -3.13", "py -3.12", "py -3.11", "py -3.10", "py -3", "python", "python3")
+foreach ($pass in @("preferred", "any")) {
+    foreach ($cand in $cands) {
+        $parts = $cand -split " "
+        $exe = $parts[0]
+        $extra = @(); if ($parts.Count -gt 1) { $extra = $parts[1..($parts.Count - 1)] }
+        $v = Get-PyVersion $exe $extra
+        if (-not $v -or $v -lt [version]"3.10") { continue }
+        if ($pass -eq "preferred" -and $v -ge [version]"3.14") { continue }
+        $py = $exe; $pyArgs = $extra; $ver = $v; break
+    }
+    if ($py) { break }
+}
+if (-not $py) { Fail "Python 3.10 or newer is required. Install Python 3.12 from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again." }
+Write-Host "Python $ver ($py $($pyArgs -join ' '))"
+if ($ver -ge [version]"3.14") {
+    Write-Host "Note: Python $ver is very new. If the terminal fails to start, install Python 3.12" -ForegroundColor Yellow
+    Write-Host "      (winget install -e --id Python.Python.3.12) and run this again: it will be picked automatically." -ForegroundColor Yellow
+}
 
 $venvPy = if ($OnWindows) { Join-Path $Root ".venv\Scripts\python.exe" } else { Join-Path $Root ".venv/bin/python" }
+if (Test-Path $venvPy) {
+    $venvVer = Get-PyVersion $venvPy @()
+    if ($venvVer -ne $ver) {
+        Write-Host "Existing .venv uses Python $venvVer; rebuilding it with Python $ver"
+        Remove-Item -Recurse -Force (Join-Path $Root ".venv")
+    }
+}
 if (-not (Test-Path $venvPy)) {
     Step "Creating virtual environment .venv"
     & $py @pyArgs -m venv .venv
@@ -119,8 +143,28 @@ if ($envText -notmatch "(?m)^\s*COINGECKO_API_KEY\s*=\s*\S+") {
 
 # ---------------------------------------------------------------- 6. Start the terminal
 $server = $null
+# Direct HTTP GET that ignores any system proxy or VPN (a proxy would hide 127.0.0.1 from Invoke-WebRequest).
+function Get-Direct($url, $timeoutSec) {
+    $req = [System.Net.HttpWebRequest]::Create($url)
+    if ($url -match "^http://(127\.0\.0\.1|localhost)[:/]") { $req.Proxy = $null }
+    $req.Timeout = $timeoutSec * 1000
+    $req.ReadWriteTimeout = $timeoutSec * 1000
+    $resp = $req.GetResponse()
+    try { return [int]$resp.StatusCode } finally { $resp.Close() }
+}
 function Test-Health($base) {
-    try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$base/api/health"; return $r.StatusCode -eq 200 } catch { return $false }
+    try { return (Get-Direct "$base/api/health" 5) -eq 200 } catch { return $false }
+}
+function Test-PortBusy($p) {
+    $c = New-Object System.Net.Sockets.TcpClient
+    try { $c.Connect("127.0.0.1", $p); return $true } catch { return $false } finally { $c.Close() }
+}
+function Show-Tail($file, $n) {
+    if (Test-Path $file) {
+        Write-Host ""; Write-Host "---- last lines of $file ----" -ForegroundColor Yellow
+        Get-Content $file -Tail $n | ForEach-Object { Write-Host "  $_" }
+        Write-Host "---------------------------------------------" -ForegroundColor Yellow
+    }
 }
 
 if ($Url) {
@@ -132,13 +176,37 @@ if ($Url) {
     if (Test-Health $base) {
         Step "A terminal is already running at $base, using it"
     } else {
+        # Check the app imports cleanly first: a broken install shows its real error here.
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $importErr = & $venvPy -c "import api.index" 2>&1 | ForEach-Object { "$_" }
+        $importCode = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($importCode -ne 0) {
+            Write-Host ($importErr -join [Environment]::NewLine) -ForegroundColor Red
+            Fail "The terminal's code could not load with Python $ver (error above). Install Python 3.12 (winget install -e --id Python.Python.3.12) and run this again."
+        }
+        # Port taken by another program? Use the next free one.
+        while ((Test-PortBusy $Port) -and $Port -lt 8050) { Write-Host "Port $Port is in use by another program; trying $($Port + 1)"; $Port++ }
+        $base = "http://127.0.0.1:$Port"
         Step "Starting the terminal at $base"
         $log = Join-Path $OutDir "server.log"
-        $server = Start-Process -FilePath $venvPy -ArgumentList @("-m", "uvicorn", "api.index:app", "--host", "127.0.0.1", "--port", "$Port") `
-            -WorkingDirectory $Root -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
+        $sp = @{ FilePath = $venvPy; ArgumentList = @("-m", "uvicorn", "api.index:app", "--host", "127.0.0.1", "--port", "$Port");
+                 WorkingDirectory = $Root; RedirectStandardOutput = $log; RedirectStandardError = "$log.err"; PassThru = $true }
+        if ($OnWindows) { $sp.WindowStyle = "Hidden" }
+        $server = Start-Process @sp
         $ok = $false
-        for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Seconds 1; if (Test-Health $base) { $ok = $true; break } }
-        if (-not $ok) { Fail "The terminal did not start. See $log.err" }
+        for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            if (Test-Health $base) { $ok = $true; break }
+            if ($server.HasExited) { break }
+        }
+        if (-not $ok) {
+            Show-Tail "$log.err" 25
+            if ($server.HasExited) { Fail "The terminal stopped while starting (exit code $($server.ExitCode)). The reason is in the lines above ($log.err)." }
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+            Fail "The terminal runs but $base/api/health did not answer within 90 s. Check that a firewall or VPN is not blocking 127.0.0.1, then run this again."
+        }
+        Write-Host "Terminal is up (log: $log.err)"
     }
 }
 
@@ -146,7 +214,7 @@ try {
     # Warm the caches so every scene has data when the camera arrives.
     Step "Loading live data (spreads, edges, predictor); this can take a minute"
     foreach ($path in @("/api/spreads", "/api/priority-fees", "/api/arbitrage?usdc=2500&hedge_cost_bps=10", "/api/predictor")) {
-        try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 "$base$path" | Out-Null; Write-Host "  ok $path" }
+        try { Get-Direct "$base$path" 120 | Out-Null; Write-Host "  ok $path" }
         catch { Write-Host "  slow or failed: $path (the recorder waits again)" -ForegroundColor Yellow }
     }
 
